@@ -66,7 +66,7 @@ export async function advanceRaceClock(now = new Date()) {
   }
   if (race.status !== "running") return;
   if (race.endAt && now >= race.endAt) {
-    await finishRace({ now });
+    await keepSiteUp("finish", () => finishRace({ now }));
     return;
   }
 
@@ -77,5 +77,32 @@ export async function advanceRaceClock(now = new Date()) {
     .from(snapshots)
     .orderBy(desc(snapshots.capturedAt))
     .limit(1);
-  if (!latest || latest.capturedAt < cutoff) await runSnapshot({ now });
+  if (!latest || latest.capturedAt < cutoff) await keepSiteUp("snapshot", () => runSnapshot({ now }));
 }
+
+/**
+ * A snapshot can refuse to write (actions kept changing, or a quoted split
+ * could not be applied). The race then stays as it was and a later request
+ * retries; page views must not fail with it.
+ */
+async function keepSiteUp(step: string, run: () => Promise<unknown>): Promise<void> {
+  const state = clockGlobal.raceStepState ??= { inFlight: new Map(), failedAt: new Map() };
+  // Concurrent page views share one attempt, and a failure is not retried for a while.
+  const running = state.inFlight.get(step);
+  if (running) return running;
+  if (Date.now() - (state.failedAt.get(step) ?? 0) < STEP_RETRY_BACKOFF_MS) return;
+  const attempt = run().then(
+    () => { state.failedAt.delete(step); },
+    (error) => {
+      state.failedAt.set(step, Date.now());
+      console.error(`race ${step} failed; it will be retried on a later request`, error);
+    },
+  ).finally(() => state.inFlight.delete(step));
+  state.inFlight.set(step, attempt);
+  return attempt;
+}
+
+const STEP_RETRY_BACKOFF_MS = 60_000;
+const clockGlobal = globalThis as typeof globalThis & {
+  raceStepState?: { inFlight: Map<string, Promise<void>>; failedAt: Map<string, number> };
+};

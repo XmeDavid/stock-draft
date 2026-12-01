@@ -108,6 +108,21 @@ export async function runSnapshot(
     if (log && log.revision !== pricedAt) {
       prices = await fetchPrices(priceAssetsOf(playerRows), race.currency);
       pricedAt = log.revision;
+      // This batch may be the first to report a split. Apply it and value the
+      // post-split book, or its new price would meet the old share count.
+      let appliedSplit = false;
+      try {
+        appliedSplit = await applySplitsFromQuotes(prices);
+      } catch (error) {
+        console.error("split apply failed", error);
+      }
+      if (appliedSplit) {
+        pricedAt += 1;
+        if (attempt >= MAX_ATTEMPTS) {
+          throw new Error("Corporate actions kept changing while the snapshot was taken; it will be retried");
+        }
+        continue;
+      }
     } else {
       const missing = priceAssetsOf(playerRows).filter((asset) => !prices.has(sourceKey(asset)));
       if (missing.length > 0) prices = new Map([...prices, ...await fetchPrices(missing, race.currency)]);

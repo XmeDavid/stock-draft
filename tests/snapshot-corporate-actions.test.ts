@@ -98,6 +98,22 @@ describe("fix 5: snapshots never mix old quantities with new prices", () => {
     expect(fetchPrices).toHaveBeenCalledTimes(2);
   });
 
+  it("applies a split first reported by the refetched quotes before valuing", async () => {
+    // An unrelated action moved the revision (0 → 1), so quotes are refetched. That
+    // batch is the first to carry a 2-for-1 split, which takes the book to revision 2.
+    mocks.quantities = [10, 10, 20];
+    mocks.revisions = [1, 2];
+    mocks.applySplitsFromQuotes.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const fetchPrices = prices(50);
+
+    await runSnapshot({ fetchPrices, now: new Date("2026-08-01T18:00:00Z") });
+
+    expect(mocks.applySplitsFromQuotes).toHaveBeenCalledTimes(2);
+    expect(mocks.inserted).toHaveLength(1);
+    expect(mocks.inserted[0].breakdown[0]).toMatchObject({ quantity: 20, price: 50, value: 1000 });
+    expect(mocks.writeAtActionRevision.mock.calls.map(([revision]) => revision)).toEqual([2]);
+  });
+
   it("retries when an action commits between valuing and writing", async () => {
     mocks.quantities = [10];
     mocks.revisions = [0, 1];

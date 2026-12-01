@@ -134,17 +134,20 @@ export async function GET(req: NextRequest) {
       prices = cached.value;
       pricesAsOf = new Date(cached.at);
     } else {
-      const assets = players.flatMap((player) => player.positions.map((position) => position.asset as PriceAsset));
-      prices = await getPrices(assets, race.currency);
+      const assetsOf = (rows: typeof players) =>
+        rows.flatMap((player) => player.positions.map((position) => position.asset as PriceAsset));
+      // The revision the final quote batch was fetched at, plus the split that batch itself applied.
+      let fetchedAt = actionLog?.revision ?? null;
+      let ownSplit = false;
+      prices = await getPrices(assetsOf(players), race.currency);
       // Only the request that talked to Yahoo may write a split or a punctuation rename.
       // Cached reads must not open a transaction or probe delisted tickers on every view.
       try {
-        await applySplitsFromQuotes(prices);
+        ownSplit = await applySplitsFromQuotes(prices);
         if (await recoverPunctuation(failedYahooAssets(await getPlayersWithPositions(), prices))) {
-          const renamed = await getPlayersWithPositions();
-          const refreshed = renamed.flatMap((player) => player.positions.map((position) => position.asset as PriceAsset));
-          prices = await getPrices(refreshed, race.currency);
-          await applySplitsFromQuotes(prices);
+          fetchedAt = (await readActionLogOrReport("standings"))?.revision ?? null;
+          prices = await getPrices(assetsOf(await getPlayersWithPositions()), race.currency);
+          ownSplit = await applySplitsFromQuotes(prices);
         }
       } catch (error) {
         console.error("corporate action quote reconcile failed", error);
@@ -153,7 +156,21 @@ export async function GET(req: NextRequest) {
       // while the quotes were in flight.
       players = await getPlayersWithPositions();
       actionLog = await readActionLogOrReport("standings");
-      pricesAsOf = new Date(writeQuoteCache(PRICE_CACHE_KEY, actionLog?.revision ?? -1, prices));
+      const revision = actionLog?.revision ?? null;
+      const expected = fetchedAt === null ? null : fetchedAt + (ownSplit ? 1 : 0);
+      if (revision === expected) {
+        pricesAsOf = new Date(writeQuoteCache(PRICE_CACHE_KEY, revision ?? -1, prices));
+      } else {
+        // Another request committed an action while these quotes were in flight. They may
+        // predate it (a split), so requote the reloaded book and leave the cache to the next request.
+        prices = await getPrices(assetsOf(players), race.currency);
+        try {
+          if (await applySplitsFromQuotes(prices)) players = await getPlayersWithPositions();
+        } catch (error) {
+          console.error("corporate action quote reconcile failed", error);
+        }
+        pricesAsOf = new Date();
+      }
     }
   }
 

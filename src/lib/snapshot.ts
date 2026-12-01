@@ -1,11 +1,12 @@
-import { asc } from "drizzle-orm";
-import { snapshots } from "@db/schema";
+import { asc, eq } from "drizzle-orm";
+import { races, snapshots } from "@db/schema";
 import { getDb } from "@/lib/db";
 import { getPlayersWithPositions, type PlayerWithPositions } from "@/lib/data";
 import { getRace } from "@/lib/race";
 import { getPrices, sourceKey, type PriceAsset, type PriceResult } from "@/lib/prices";
 import { portfolioValue } from "@/lib/valuation";
 import {
+  CorruptActionLogError,
   buildSnapshotRow,
   historicalAssetIds,
   lastKnownPriceFor,
@@ -18,10 +19,37 @@ import { mergerMappings } from "@/lib/mergerMap";
 import {
   applySplitsFromQuotes,
   readActionLog,
-  readActionLogOrReport,
   reconcileBeforeSnapshot,
   writeAtActionRevision,
 } from "@/lib/applyCorporateActions";
+
+type Executor = Parameters<Parameters<typeof writeAtActionRevision>[1]>[0];
+
+/** The race is a single row. */
+const RACE_ID = 1;
+
+/**
+ * Null only when the log is corrupt: every corporate-action writer fails closed
+ * then, so no action can commit mid-snapshot. Any other read failure aborts the
+ * snapshot (it is retried) rather than skipping the revision check.
+ */
+async function readLogForSnapshot(): Promise<ActionLog | null> {
+  try {
+    return await readActionLog();
+  } catch (error) {
+    if (!(error instanceof CorruptActionLogError)) throw error;
+    console.error("corporate action log is corrupt; snapshot taken without revision checks", error);
+    return null;
+  }
+}
+
+function revisionOf(log: ActionLog | null): number | null {
+  return log?.revision ?? null;
+}
+
+function nextRevision(revision: number | null): number | null {
+  return revision === null ? null : revision + 1;
+}
 
 /** Attempts before giving up when corporate actions keep landing mid-snapshot. */
 const MAX_ATTEMPTS = 3;
@@ -90,7 +118,12 @@ async function reconcileQuotedSplits(prices: Map<string, PriceResult>): Promise<
 }
 
 export async function runSnapshot(
-  { fetchPrices = getPrices, now = new Date() }: { fetchPrices?: typeof getPrices; now?: Date } = {}
+  { fetchPrices = getPrices, now = new Date(), finish = false }: {
+    fetchPrices?: typeof getPrices;
+    now?: Date;
+    /** Write the final snapshot and mark the race finished in one transaction. */
+    finish?: boolean;
+  } = {}
 ) {
   const race = await getRace();
   if (race.status !== "running") return { skipped: `race status is ${race.status}` };
@@ -101,11 +134,11 @@ export async function runSnapshot(
     console.error("corporate action sync failed", error);
   }
 
-  const before = await readActionLogOrReport("snapshot");
+  const before = await readLogForSnapshot();
   let prices = await fetchPrices(priceAssetsOf(await getPlayersWithPositions()), race.currency);
-  const appliedOwnSplit = await reconcileQuotedSplits(prices);
   // Quotes are only trusted against the revision they were fetched at (plus the split they triggered).
-  let pricedAt = before ? before.revision + (appliedOwnSplit ? 1 : 0) : null;
+  let pricedAt = revisionOf(before);
+  if (await reconcileQuotedSplits(prices)) pricedAt = nextRevision(pricedAt);
 
   const history: SnapshotHistory[] = (await getDb()
     .select({ playerId: snapshots.playerId, capturedAt: snapshots.capturedAt, breakdown: snapshots.breakdown })
@@ -113,30 +146,42 @@ export async function runSnapshot(
     .orderBy(asc(snapshots.date)))
     .map((row) => ({ ...row, breakdown: (row.breakdown ?? []) as SnapshotHistory["breakdown"] }));
   const day = new Date(now.toISOString().slice(0, 10));
+  const giveUp = () => new Error("Corporate actions kept changing while the snapshot was taken; it will be retried");
 
   for (let attempt = 1; ; attempt++) {
     // Always reload holdings: another request may have applied a split or deal
     // while the quotes were in flight, and its quantities must meet matching prices.
-    const log = before ? await readActionLog() : null;
+    const log = await readLogForSnapshot();
     const playerRows = await getPlayersWithPositions();
-    if (log && log.revision !== pricedAt) {
+    if (revisionOf(log) !== pricedAt) {
       prices = await fetchPrices(priceAssetsOf(playerRows), race.currency);
-      pricedAt = log.revision;
+      pricedAt = revisionOf(log);
       // This batch may be the first to report a split. Apply it and value the
       // post-split book, or its new price would meet the old share count.
       if (await reconcileQuotedSplits(prices)) {
-        pricedAt += 1;
-        if (attempt >= MAX_ATTEMPTS) {
-          throw new Error("Corporate actions kept changing while the snapshot was taken; it will be retried");
-        }
+        pricedAt = nextRevision(pricedAt);
+        if (attempt >= MAX_ATTEMPTS) throw giveUp();
         continue;
       }
     } else {
       const missing = priceAssetsOf(playerRows).filter((asset) => !prices.has(sourceKey(asset)));
-      if (missing.length > 0) prices = new Map([...prices, ...await fetchPrices(missing, race.currency)]);
+      if (missing.length > 0) {
+        const extra = await fetchPrices(missing, race.currency);
+        prices = new Map([...prices, ...extra]);
+        if (await reconcileQuotedSplits(extra)) {
+          pricedAt = nextRevision(pricedAt);
+          if (attempt >= MAX_ATTEMPTS) throw giveUp();
+          continue;
+        }
+      }
     }
     const built = buildRows(playerRows, prices, history, log);
-    const write = async (db: Pick<ReturnType<typeof getDb>, "insert">) => {
+    const write = async (db: Executor): Promise<boolean> => {
+      // Lock the race row: once a race is finished its final snapshot is never rewritten,
+      // and finishing writes the last snapshot and the status change together.
+      const [current] = await db.select({ status: races.status }).from(races)
+        .where(eq(races.id, RACE_ID)).limit(1).for("update");
+      if (current?.status !== "running") return false;
       for (const { playerId, rows, stale, totalValue } of built) {
         await db.insert(snapshots).values({
           playerId,
@@ -150,14 +195,23 @@ export async function runSnapshot(
           set: { capturedAt: now, totalValue, breakdown: rows, stale },
         });
       }
+      if (finish) {
+        await db.update(races).set({ status: "finished", finishedAt: now }).where(eq(races.id, RACE_ID));
+      }
+      return true;
     };
-    // With an unreadable log no action can commit (writers fail closed), so there is nothing to race.
-    const written = log ? await writeAtActionRevision(log.revision, write) : (await write(getDb()), true);
+    let raceRunning = true;
+    const guarded = async (db: Executor) => {
+      raceRunning = await write(db);
+    };
+    // With a corrupt log no action can commit (writers fail closed), so there is nothing to race.
+    const written = log
+      ? await writeAtActionRevision(log.revision, guarded)
+      : (await getDb().transaction(guarded), true);
+    if (!raceRunning) return { skipped: "race is no longer running" };
     if (written) {
-      return { recorded: built.length, stale: built.some((player) => player.stale) };
+      return { recorded: built.length, stale: built.some((player) => player.stale), finished: finish };
     }
-    if (attempt >= MAX_ATTEMPTS) {
-      throw new Error("Corporate actions kept changing while the snapshot was taken; it will be retried");
-    }
+    if (attempt >= MAX_ATTEMPTS) throw giveUp();
   }
 }

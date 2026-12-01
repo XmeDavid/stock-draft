@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyActionLog, type ActionLog } from "@/lib/corporateActions";
+import { CorruptActionLogError, emptyActionLog, type ActionLog } from "@/lib/corporateActions";
 import type { PriceResult } from "@/lib/prices";
 
 const mocks = vi.hoisted(() => ({
@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   inserted: [] as { playerId: number; breakdown: Record<string, unknown>[]; stale: boolean; totalValue: number }[],
   applySplitsFromQuotes: vi.fn(async () => false),
   writeAtActionRevision: vi.fn(),
+  readLogErrors: [] as (Error | undefined)[],
+  raceStatus: "running",
 }));
 
 vi.mock("@/lib/race", () => ({ getRace: async () => ({ status: "running", currency: "USD" }) }));
@@ -37,15 +39,27 @@ vi.mock("@/lib/data", () => ({
 vi.mock("@/lib/applyCorporateActions", () => ({
   reconcileBeforeSnapshot: async () => undefined,
   readActionLogOrReport: async (): Promise<ActionLog> => ({ ...emptyActionLog(), revision: 0 }),
-  readActionLog: async (): Promise<ActionLog> => ({
+  readActionLog: async (): Promise<ActionLog> => {
+    const error = mocks.readLogErrors.shift();
+    if (error) throw error;
+    return {
     ...emptyActionLog(),
     revision: mocks.revisions.length > 1 ? mocks.revisions.shift()! : mocks.revisions[0],
-  }),
+    };
+  },
   applySplitsFromQuotes: mocks.applySplitsFromQuotes,
   writeAtActionRevision: mocks.writeAtActionRevision,
 }));
 
 const insertDb = {
+  select: () => ({ from: () => ({ where: () => ({ limit: () => ({ for: async () => [{ status: mocks.raceStatus }] }) }) }) }),
+  update: () => ({
+    set: (value: { status: string }) => ({
+      where: async () => {
+        mocks.raceStatus = value.status;
+      },
+    }),
+  }),
   insert: () => ({
     values: (value: (typeof mocks.inserted)[number]) => ({
       onConflictDoUpdate: async () => {
@@ -57,6 +71,7 @@ const insertDb = {
 vi.mock("@/lib/db", () => ({
   getDb: () => ({
     ...insertDb,
+    transaction: async (run: (db: typeof insertDb) => Promise<void>) => run(insertDb),
     select: () => ({ from: () => ({ orderBy: async () => mocks.history }) }),
   }),
 }));
@@ -80,13 +95,15 @@ beforeEach(() => {
     return true;
   });
   mocks.writeResults = [];
+  mocks.readLogErrors = [];
+  mocks.raceStatus = "running";
 });
 
 describe("fix 5: snapshots never mix old quantities with new prices", () => {
   it("reloads holdings after another request applied a split during the quote fetch", async () => {
     // Loaded at 10 shares; a concurrent standings request then split ACME 2-for-1 (revision 0 → 1).
     mocks.quantities = [10, 20];
-    mocks.revisions = [1];
+    mocks.revisions = [0, 1];
     const fetchPrices = prices(50);
 
     await runSnapshot({ fetchPrices, now: new Date("2026-08-01T18:00:00Z") });
@@ -102,7 +119,7 @@ describe("fix 5: snapshots never mix old quantities with new prices", () => {
     // An unrelated action moved the revision (0 → 1), so quotes are refetched. That
     // batch is the first to carry a 2-for-1 split, which takes the book to revision 2.
     mocks.quantities = [10, 10, 20];
-    mocks.revisions = [1, 2];
+    mocks.revisions = [0, 1, 2];
     mocks.applySplitsFromQuotes.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const fetchPrices = prices(50);
 
@@ -141,7 +158,7 @@ describe("fix 5: snapshots never mix old quantities with new prices", () => {
 
   it("retries when an action commits between valuing and writing", async () => {
     mocks.quantities = [10];
-    mocks.revisions = [0, 1];
+    mocks.revisions = [0, 0, 1];
     mocks.writeResults = [false, true];
 
     await runSnapshot({ fetchPrices: prices(100), now: new Date("2026-08-01T18:00:00Z") });
@@ -174,5 +191,58 @@ describe("fix 1 in snapshots: fallback scaled per position", () => {
       possibleCorporateAction: false,
     });
     expect(mocks.inserted[0].stale).toBe(true);
+  });
+});
+
+describe("snapshot revision checks and the final snapshot", () => {
+  const now = new Date("2026-08-01T18:00:00Z");
+
+  it("aborts instead of skipping the revision check when a log read fails", async () => {
+    mocks.quantities = [10];
+    mocks.revisions = [0];
+    mocks.readLogErrors = [undefined, new Error("connection reset")];
+
+    await expect(runSnapshot({ fetchPrices: prices(100), now })).rejects.toThrow("connection reset");
+    expect(mocks.inserted).toHaveLength(0);
+  });
+
+  it("still snapshots when the log is corrupt, since no action can commit", async () => {
+    mocks.quantities = [10];
+    mocks.revisions = [0];
+    mocks.readLogErrors = [new CorruptActionLogError("bad"), new CorruptActionLogError("bad")];
+
+    await runSnapshot({ fetchPrices: prices(100), now });
+
+    expect(mocks.writeAtActionRevision).not.toHaveBeenCalled();
+    expect(mocks.inserted).toHaveLength(1);
+  });
+
+  it("applies a split reported by a quote fetched for a missing listing", async () => {
+    mocks.quantities = [10, 10, 20];
+    mocks.revisions = [0, 0, 1];
+    mocks.applySplitsFromQuotes.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const fetchPrices = vi.fn()
+      .mockResolvedValueOnce(new Map())
+      .mockResolvedValue(new Map([["yahoo:ACME", { price: 50, splits: [{ id: "s1", date: 1785000000, numerator: 2, denominator: 1 }] }]]));
+
+    await runSnapshot({ fetchPrices, now });
+
+    expect(mocks.inserted).toHaveLength(1);
+    expect(mocks.inserted[0].breakdown[0]).toMatchObject({ quantity: 20, price: 50, value: 1000 });
+    expect(mocks.writeAtActionRevision.mock.calls.map(([revision]) => revision)).toEqual([1]);
+  });
+
+  it("finishes the race with its final snapshot, and a later finisher writes nothing", async () => {
+    mocks.quantities = [10];
+    mocks.revisions = [0];
+
+    expect(await runSnapshot({ fetchPrices: prices(100), now, finish: true })).toMatchObject({ finished: true });
+    expect(mocks.raceStatus).toBe("finished");
+    expect(mocks.inserted).toHaveLength(1);
+
+    // A slower request that started while the race was running must not rewrite the final score.
+    expect(await runSnapshot({ fetchPrices: prices(90), now, finish: true })).toEqual({ skipped: "race is no longer running" });
+    expect(mocks.inserted).toHaveLength(1);
+    expect(mocks.inserted[0].totalValue).toBe(1000);
   });
 });

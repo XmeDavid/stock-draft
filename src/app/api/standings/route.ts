@@ -141,6 +141,7 @@ export async function GET(req: NextRequest) {
       // The revision the final quote batch was fetched at, plus the split that batch itself applied.
       let fetchedAt = actionLog?.revision ?? null;
       let ownSplit = false;
+      let reconciled = true;
       prices = await getPrices(assetsOf(players), race.currency);
       // Only the request that talked to Yahoo may write a split or a punctuation rename.
       // Cached reads must not open a transaction or probe delisted tickers on every view.
@@ -152,6 +153,9 @@ export async function GET(req: NextRequest) {
           ownSplit = await applySplitsFromQuotes(prices);
         }
       } catch (error) {
+        // A split these quotes report may be missing from the book; do not cache them,
+        // so the next request retries the reconcile.
+        reconciled = false;
         console.error("corporate action quote reconcile failed", error);
       }
       // Always reload: this request or a concurrent one may have changed quantities
@@ -160,7 +164,7 @@ export async function GET(req: NextRequest) {
       players = await getPlayersWithPositions();
       const revision = actionLog?.revision ?? null;
       const expected = fetchedAt === null ? null : fetchedAt + (ownSplit ? 1 : 0);
-      if (revision === expected) {
+      if (reconciled && revision === expected) {
         pricesAsOf = new Date(writeQuoteCache(PRICE_CACHE_KEY, revision ?? -1, prices));
       } else {
         // Another request committed an action while these quotes were in flight. They may

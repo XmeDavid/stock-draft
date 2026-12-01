@@ -70,6 +70,25 @@ function buildRows(
   });
 }
 
+/**
+ * Applies splits carried by a quote batch. If that fails while the batch does
+ * report a split, the snapshot is abandoned (the cron retries it): those
+ * quotes may be post-split while the share counts are not, and a snapshot is
+ * what the race is scored on.
+ */
+async function reconcileQuotedSplits(prices: Map<string, PriceResult>): Promise<boolean> {
+  try {
+    return await applySplitsFromQuotes(prices);
+  } catch (error) {
+    const reportsSplit = [...prices.values()].some((quote) => "splits" in quote && (quote.splits?.length ?? 0) > 0);
+    if (reportsSplit) {
+      throw new Error("A quoted split could not be applied; the snapshot will be retried", { cause: error });
+    }
+    console.error("split apply failed", error);
+    return false;
+  }
+}
+
 export async function runSnapshot(
   { fetchPrices = getPrices, now = new Date() }: { fetchPrices?: typeof getPrices; now?: Date } = {}
 ) {
@@ -84,12 +103,7 @@ export async function runSnapshot(
 
   const before = await readActionLogOrReport("snapshot");
   let prices = await fetchPrices(priceAssetsOf(await getPlayersWithPositions()), race.currency);
-  let appliedOwnSplit = false;
-  try {
-    appliedOwnSplit = await applySplitsFromQuotes(prices);
-  } catch (error) {
-    console.error("split apply failed", error);
-  }
+  const appliedOwnSplit = await reconcileQuotedSplits(prices);
   // Quotes are only trusted against the revision they were fetched at (plus the split they triggered).
   let pricedAt = before ? before.revision + (appliedOwnSplit ? 1 : 0) : null;
 
@@ -110,13 +124,7 @@ export async function runSnapshot(
       pricedAt = log.revision;
       // This batch may be the first to report a split. Apply it and value the
       // post-split book, or its new price would meet the old share count.
-      let appliedSplit = false;
-      try {
-        appliedSplit = await applySplitsFromQuotes(prices);
-      } catch (error) {
-        console.error("split apply failed", error);
-      }
-      if (appliedSplit) {
+      if (await reconcileQuotedSplits(prices)) {
         pricedAt += 1;
         if (attempt >= MAX_ATTEMPTS) {
           throw new Error("Corporate actions kept changing while the snapshot was taken; it will be retried");

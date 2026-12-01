@@ -66,7 +66,7 @@ export async function advanceRaceClock(now = new Date()) {
   }
   if (race.status !== "running") return;
   if (race.endAt && now >= race.endAt) {
-    await finishRace({ now });
+    await keepSiteUp("finish", () => finishRace({ now }));
     return;
   }
 
@@ -77,5 +77,18 @@ export async function advanceRaceClock(now = new Date()) {
     .from(snapshots)
     .orderBy(desc(snapshots.capturedAt))
     .limit(1);
-  if (!latest || latest.capturedAt < cutoff) await runSnapshot({ now });
+  if (!latest || latest.capturedAt < cutoff) await keepSiteUp("snapshot", () => runSnapshot({ now }));
+}
+
+/**
+ * A snapshot can refuse to write (actions kept changing, or a quoted split
+ * could not be applied). The race then stays as it was and a later request
+ * retries; page views must not fail with it.
+ */
+async function keepSiteUp(step: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    console.error(`race ${step} failed; it will be retried on a later request`, error);
+  }
 }

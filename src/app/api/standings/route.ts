@@ -109,12 +109,14 @@ export async function GET(req: NextRequest) {
       console.error("corporate action mappings failed", error);
     }
   }
+  // The revision is read before the holdings it describes: an action committing in
+  // between then shows up as a newer revision later, never as a cached mismatch.
+  let actionLog = await readActionLogOrReport("standings");
   const [loadedPlayers, snapshotRows] = await Promise.all([
     getPlayersWithPositions(),
     getSnapshotsWithPlayers(),
   ]);
   let players = loadedPlayers;
-  let actionLog = await readActionLogOrReport("standings");
   let snapshots = snapshotRows.map(({ snapshot, player }) => ({ ...snapshot, player }));
   const snapshotHistory: SnapshotHistory[] = snapshots.map((snapshot) => ({
     playerId: snapshot.playerId,
@@ -154,8 +156,8 @@ export async function GET(req: NextRequest) {
       }
       // Always reload: this request or a concurrent one may have changed quantities
       // while the quotes were in flight.
-      players = await getPlayersWithPositions();
       actionLog = await readActionLogOrReport("standings");
+      players = await getPlayersWithPositions();
       const revision = actionLog?.revision ?? null;
       const expected = fetchedAt === null ? null : fetchedAt + (ownSplit ? 1 : 0);
       if (revision === expected) {

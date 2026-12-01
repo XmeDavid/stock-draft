@@ -114,6 +114,31 @@ describe("fix 5: snapshots never mix old quantities with new prices", () => {
     expect(mocks.writeAtActionRevision.mock.calls.map(([revision]) => revision)).toEqual([2]);
   });
 
+  it("writes nothing when a quoted split cannot be applied", async () => {
+    // The quote is post-split but the split transaction failed, so the book still holds 10 shares.
+    mocks.quantities = [10];
+    mocks.revisions = [0];
+    mocks.applySplitsFromQuotes.mockRejectedValueOnce(new Error("deadlock detected"));
+    const fetchPrices = vi.fn(async (): Promise<Map<string, PriceResult>> =>
+      new Map([["yahoo:ACME", { price: 50, splits: [{ id: "s1", date: 1785000000, numerator: 2, denominator: 1 }] }]])
+    );
+
+    await expect(runSnapshot({ fetchPrices, now: new Date("2026-08-01T18:00:00Z") }))
+      .rejects.toThrow("A quoted split could not be applied");
+    expect(mocks.inserted).toHaveLength(0);
+  });
+
+  it("still writes when split reconciliation fails but no quote reports a split", async () => {
+    mocks.quantities = [10];
+    mocks.revisions = [0];
+    mocks.applySplitsFromQuotes.mockRejectedValueOnce(new Error("deadlock detected"));
+
+    await runSnapshot({ fetchPrices: prices(100), now: new Date("2026-08-01T18:00:00Z") });
+
+    expect(mocks.inserted).toHaveLength(1);
+    expect(mocks.inserted[0].totalValue).toBe(1000);
+  });
+
   it("retries when an action commits between valuing and writing", async () => {
     mocks.quantities = [10];
     mocks.revisions = [0, 1];

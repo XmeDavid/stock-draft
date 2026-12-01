@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Leaderboard from "@/components/Leaderboard";
-import { PageSkeleton, SeasonSkeleton } from "@/components/Skeletons";
+import { PageSkeleton, Placeholder, SeasonSkeleton } from "@/components/Skeletons";
 import StandingsSection from "@/components/StandingsSection";
 import DraftBoard, { type DraftState } from "@/components/DraftBoard";
 import GameRules from "@/components/GameRules";
@@ -212,8 +212,11 @@ export default function Home() {
         <div>
           <p className="mb-1 text-xs font-bold uppercase tracking-[0.22em] text-indigo-600 dark:text-indigo-400">Office stock league</p>
           <h1 className="text-2xl font-bold">{standings?.race.name ?? draft.raceName}</h1>
-          <p className="text-sm text-gray-500">
-            {inSeason && standings?.race.startedAt
+          {/* Tabular digits keep the date the same width as its loading placeholder. */}
+          <p className="text-sm text-gray-500 tabular-nums">
+            {inSeason && !standings
+              ? <Placeholder>{`Started 00/00/0000 · ${(draft.picksPerPlayer * draft.perPickAmount).toLocaleString()} ${draft.currency} each`}</Placeholder>
+              : inSeason && standings?.race.startedAt
               ? `Started ${formatEuropeanDate(standings.race.startedAt)} · ${standings.race.startingCapital.toLocaleString()} ${standings.race.currency} each`
               : draft.status === "registration"
                 ? "Race is forming"
@@ -327,7 +330,7 @@ export default function Home() {
       )}
 
       {inSeason && !standings ? (
-        <SeasonSkeleton playerCount={draft.roster.length} status={draft.status === "finished" ? "finished" : "running"} />
+        <SeasonSkeleton roster={draft.roster} currency={draft.currency} status={draft.status === "finished" ? "finished" : "running"} />
       ) : inSeason && standings ? (
         <>
           <section className="grid gap-3 rounded-2xl bg-gray-900 p-5 text-white shadow-xl sm:grid-cols-[1fr_auto] sm:items-center">

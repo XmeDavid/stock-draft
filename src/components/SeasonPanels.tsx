@@ -30,7 +30,7 @@ export default function SeasonPanels({
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="rounded-xl border border-gray-200 p-4 dark:border-gray-700">
         <h2 className="text-lg font-bold">Weekly head-to-head</h2>
-        <p className="mb-3 text-sm text-gray-500">Week {weekly.currentWeek || 1} · 3 points for a win, 1 for a draw</p>
+        <p className="mb-3 text-sm text-gray-500 tabular-nums">Week {weekly.currentWeek || 1} · 3 points for a win, 1 for a draw</p>
         <div className="space-y-2">
           {current.length === 0 && <p className="text-sm text-gray-500">Fixtures appear after the race starts.</p>}
           {current.map((matchup) => (

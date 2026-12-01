@@ -84,7 +84,8 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
               <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: p.color }} />
               <span className="min-w-0">
                 <span className="block truncate font-semibold">{p.name}</span>
-                <span className={`block text-xs font-semibold ${
+                {/* One line, so the collapsed row keeps the skeleton's height; the strategy is in full below. */}
+                <span className={`block truncate text-xs font-semibold ${
                   p.rankMovement > 0 ? "text-green-600" : p.rankMovement < 0 ? "text-red-600" : "text-gray-400"
                 }`}>
                   {p.rankMovement > 0 ? `↑${p.rankMovement}` : p.rankMovement < 0 ? `↓${Math.abs(p.rankMovement)}` : "No rank change"}
@@ -110,6 +111,9 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
           {open === p.id && (
             <div className="border-t border-gray-200 dark:border-gray-700">
               <div className="grid gap-3 bg-gray-50 p-3 text-sm sm:grid-cols-2 lg:grid-cols-5 dark:bg-gray-900/50">
+                {p.strategy && (
+                  <div className="sm:col-span-2 lg:col-span-5"><span className="block text-xs text-gray-500">Strategy</span>{p.strategy}</div>
+                )}
                 <div><span className="block text-xs text-gray-500">Portfolio personality</span><strong>{p.personality}</strong></div>
                 <div><span className="block text-xs text-gray-500">Days in first</span><strong>{p.daysLed}</strong></div>
                 <div><span className="block text-xs text-gray-500">Best pick</span><strong className="font-mono">{p.bestPick?.symbol ?? "—"}</strong><small className="ml-1 text-green-600">{p.bestPick ? signed(p.bestPick.gainPct) : ""}</small></div>

@@ -327,7 +327,7 @@ export default function Home() {
       )}
 
       {inSeason && !standings ? (
-        <SeasonSkeleton />
+        <SeasonSkeleton playerCount={draft.roster.length} status={draft.status === "finished" ? "finished" : "running"} />
       ) : inSeason && standings ? (
         <>
           <section className="grid gap-3 rounded-2xl bg-gray-900 p-5 text-white shadow-xl sm:grid-cols-[1fr_auto] sm:items-center">

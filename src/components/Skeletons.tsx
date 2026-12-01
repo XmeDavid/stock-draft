@@ -1,4 +1,4 @@
-import { matchupThrough, matchupWeek, pairingsForWeek } from "@/lib/gamification";
+import { pairingsForWeek } from "@/lib/gamification";
 
 // Placeholders mirror the real layout's wrappers, padding, and text styles so
 // the page does not jump when data arrives.
@@ -39,9 +39,6 @@ function Sample({ text = "", children, pulse = PULSE }: { text?: string; childre
   );
 }
 
-type RaceDates = { startedAt: string | null; finishedAt: string | null; endAt: string | null };
-const toDate = (iso: string | null) => (iso ? new Date(iso) : null);
-
 /** Zeros with as many digits as the days remaining, computed like the standings API. */
 function daysPlaceholder(endAt: string | null) {
   if (!endAt) return "—";
@@ -49,11 +46,14 @@ function daysPlaceholder(endAt: string | null) {
   return String(days).replace(/\d/g, "0");
 }
 
-/** This week's fixtures and week number, from the same schedule the standings API uses. */
-function currentFixtures(roster: { id: number; name: string }[], race: RaceDates) {
-  const startedAt = toDate(race.startedAt);
-  if (!startedAt) return { week: 1, pairs: [] };
-  const week = matchupWeek(startedAt, matchupThrough(toDate(race.finishedAt), toDate(race.endAt)));
+/**
+ * This week's fixtures and week number, from the same schedule the standings API uses.
+ * `week` is the server's current matchup week: null before the race starts, and
+ * undefined before the draft payload arrives, when a first-week schedule is assumed.
+ */
+function currentFixtures(roster: { id: number; name: string }[], week: number | null | undefined) {
+  if (week === null) return { week: 1, pairs: [] };
+  week ??= 1;
   const pairs = pairingsForWeek(roster, week);
   // SeasonPanels shows `currentWeek || 1`, and currentWeek is 0 when there are no fixtures.
   return { week: pairs.length > 0 ? week : 1, pairs };
@@ -66,16 +66,18 @@ type SeasonSkeletonProps = {
   /** The race roster from the draft payload; sizes the legend, leaderboard, and panels. */
   roster?: { id: number; name: string }[];
   currency?: string;
-  /** Race dates from the draft payload: size the days placeholder and pick this week's fixtures. */
-  race?: RaceDates;
+  /** Race end from the draft payload, to size the days-remaining placeholder. */
+  endAt?: string | null;
+  /** Current matchup week from the draft payload; see `currentFixtures`. */
+  matchupWeek?: number | null;
   /** The quote controls and range picker only render while the race is running. */
   status?: "running" | "finished";
 };
 
 /** Placeholder for the season area (banner, chart, leaderboard, panels) while standings load. */
-export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", race = { startedAt: null, finishedAt: null, endAt: null }, status = "running" }: SeasonSkeletonProps) {
+export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", endAt = null, matchupWeek, status = "running" }: SeasonSkeletonProps) {
   const running = status === "running";
-  const fixtures = currentFixtures(roster, race);
+  const fixtures = currentFixtures(roster, matchupWeek);
   return (
     <>
       <p role="status" className="sr-only">Loading standings…</p>
@@ -87,7 +89,7 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", race
             {running ? "Race to year-end" : "Final standings"}
           </Sample>
           <Sample text="mt-1 text-2xl font-black" pulse={PULSE_ON_DARK}>
-            {running ? `${daysPlaceholder(race.endAt)} days remaining` : "The market has closed on this race."}
+            {running ? `${daysPlaceholder(endAt)} days remaining` : "The market has closed on this race."}
           </Sample>
         </div>
         <div className="text-left sm:text-right">

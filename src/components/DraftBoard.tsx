@@ -28,8 +28,8 @@ export type DraftState = {
   perPickAmount: number;
   scheduledStartAt: string | null;
   endAt: string | null;
-  startedAt: string | null;
-  finishedAt: string | null;
+  /** Server-computed current matchup week; null before the race starts. */
+  matchupWeek: number | null;
   mvpLockedCount: number;
   mvpPlayerIds: number[];
   mvpRevealed: boolean;

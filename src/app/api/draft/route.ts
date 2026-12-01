@@ -8,6 +8,7 @@ import { turnFor } from "@/lib/draftOrder";
 import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
 import { SESSION_COOKIE, verifySession } from "@/lib/session";
 import { logoUrlForSymbol } from "@/lib/logos";
+import { matchupThrough, matchupWeek } from "@/lib/gamification";
 
 export const dynamic = "force-dynamic";
 
@@ -67,8 +68,7 @@ export async function GET(req: NextRequest) {
     perPickAmount: Number(race.perPickAmount),
     scheduledStartAt: race.scheduledStartAt?.toISOString() ?? null,
     endAt: race.endAt?.toISOString() ?? null,
-    startedAt: race.startedAt?.toISOString() ?? null,
-    finishedAt: race.finishedAt?.toISOString() ?? null,
+    matchupWeek: race.startedAt ? matchupWeek(race.startedAt, matchupThrough(race.finishedAt, race.endAt)) : null,
     mvpLockedCount: mvpPositions.length,
     mvpPlayerIds: isAdmin ? mvpPositions.map((row) => row.position.playerId) : [],
     mvpRevealed,

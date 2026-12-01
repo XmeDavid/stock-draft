@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Leaderboard from "@/components/Leaderboard";
-import { PageSkeleton, SeasonSkeleton } from "@/components/Skeletons";
+import { PageSkeleton, Placeholder, SeasonSkeleton } from "@/components/Skeletons";
 import StandingsSection from "@/components/StandingsSection";
 import DraftBoard, { type DraftState } from "@/components/DraftBoard";
 import GameRules from "@/components/GameRules";
@@ -207,13 +207,17 @@ export default function Home() {
   const showInlineRules = !loggedIn && draft.status === "registration";
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 p-4 sm:p-8">
+    // `body` is a flex column: w-full stops content from setting this width, min-w-0 lets it shrink.
+    <main className="mx-auto w-full min-w-0 max-w-5xl space-y-6 p-4 sm:p-8">
       <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/70 bg-white/75 p-4 shadow-sm backdrop-blur dark:border-white/10 dark:bg-gray-950/65 sm:p-5">
         <div>
           <p className="mb-1 text-xs font-bold uppercase tracking-[0.22em] text-indigo-600 dark:text-indigo-400">Office stock league</p>
           <h1 className="text-2xl font-bold">{standings?.race.name ?? draft.raceName}</h1>
-          <p className="text-sm text-gray-500">
-            {inSeason && standings?.race.startedAt
+          {/* Tabular digits keep the date the same width as its loading placeholder. */}
+          <p className="text-sm text-gray-500 tabular-nums">
+            {inSeason && !standings
+              ? <Placeholder>{`Started 00/00/0000 · ${(draft.picksPerPlayer * draft.perPickAmount).toLocaleString()} ${draft.currency} each`}</Placeholder>
+              : inSeason && standings?.race.startedAt
               ? `Started ${formatEuropeanDate(standings.race.startedAt)} · ${standings.race.startingCapital.toLocaleString()} ${standings.race.currency} each`
               : draft.status === "registration"
                 ? "Race is forming"
@@ -327,10 +331,10 @@ export default function Home() {
       )}
 
       {inSeason && !standings ? (
-        <SeasonSkeleton />
+        <SeasonSkeleton roster={draft.roster} currency={draft.currency} daysRemaining={draft.daysRemaining} matchupWeek={draft.matchupWeek} status={draft.status === "finished" ? "finished" : "running"} />
       ) : inSeason && standings ? (
         <>
-          <section className="grid gap-3 rounded-2xl bg-gray-900 p-5 text-white shadow-xl sm:grid-cols-[1fr_auto] sm:items-center">
+          <section className="grid gap-3 rounded-2xl bg-gray-900 p-5 text-white tabular-nums shadow-xl sm:grid-cols-[1fr_auto] sm:items-center">
             <div>
               <p className="text-sm uppercase tracking-widest text-gray-400">
                 {standings.race.status === "finished" ? "Final standings" : "Race to year-end"}

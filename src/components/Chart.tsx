@@ -140,8 +140,9 @@ export default function Chart({ history, players, startingCapital, highlightId =
           </ComposedChart>
         </ResponsiveContainer>
       </div>
+      {/* Player-id order, not rank: chips stay put as ranks change, and match the loading skeleton. */}
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {players.map((p) => {
+        {[...players].sort((a, b) => a.id - b.id).map((p) => {
           const active = highlightId === p.id;
           return (
             <button
@@ -151,14 +152,14 @@ export default function Chart({ history, players, startingCapital, highlightId =
               onMouseLeave={() => onHighlight?.(null)}
               onFocus={() => onHighlight?.(p.id)}
               onBlur={() => onHighlight?.(null)}
-              className={`flex cursor-default items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+              className={`flex max-w-full cursor-default items-center gap-1.5 rounded-full border px-2.5 py-1 text-left text-xs font-semibold wrap-anywhere transition ${
                 active
                   ? "border-transparent text-gray-900 dark:text-white"
                   : "border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300"
               }`}
               style={active ? { background: `${p.color}33` } : undefined}
             >
-              <span className="h-2 w-2 rounded-full" style={{ background: p.color }} />
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.color }} />
               {p.name}
             </button>
           );

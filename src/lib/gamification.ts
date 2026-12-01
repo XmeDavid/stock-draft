@@ -65,6 +65,18 @@ export function pairingsForWeek(players: MatchupPlayer[], week: number): [Matchu
   return pairs;
 }
 
+/** The last instant that counts for weekly matchups: the finish, the scheduled end once passed, or now. */
+export function matchupThrough(finishedAt: Date | null, endAt: Date | null, now = new Date()): Date {
+  return finishedAt ?? (endAt && endAt < now ? endAt : now);
+}
+
+/** 1-based matchup week containing `through`, counting from the start date's UTC midnight. */
+export function matchupWeek(startedAt: Date, through: Date): number {
+  const seasonStart = new Date(`${startedAt.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const elapsed = Math.max(0, through.getTime() - seasonStart.getTime());
+  return Math.floor(elapsed / (7 * 86_400_000)) + 1;
+}
+
 export function buildWeeklyMatchups(
   players: MatchupPlayer[],
   points: SnapshotPoint[],
@@ -72,8 +84,7 @@ export function buildWeeklyMatchups(
   through: Date
 ): WeeklyMatchup[] {
   const seasonStart = new Date(`${startedAt.toISOString().slice(0, 10)}T00:00:00.000Z`);
-  const elapsed = Math.max(0, through.getTime() - seasonStart.getTime());
-  const currentWeek = Math.floor(elapsed / (7 * 86_400_000)) + 1;
+  const currentWeek = matchupWeek(startedAt, through);
   const byPlayer = new Map<number, SnapshotPoint[]>();
   for (const point of points) {
     const rows = byPlayer.get(point.playerId) ?? [];

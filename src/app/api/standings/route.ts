@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isAdminRequest, mvpRevealed } from "@/lib/mvpReveal";
 import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
 import { getRace } from "@/lib/race";
-import { advanceRaceClock } from "@/lib/raceClock";
+import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
 import { getPrices, sourceKey, type PriceAsset, type PriceResult } from "@/lib/prices";
 import { percentGain } from "@/lib/valuation";
 import { logoUrlForSymbol } from "@/lib/logos";
@@ -28,6 +28,7 @@ import { readQuoteCache, writeQuoteCache } from "@/lib/quoteCache";
 import { withPortfolioBaseline, withReturnBaseline } from "@/lib/profileHistory";
 import {
   buildWeeklyMatchups,
+  matchupThrough,
   daysLed,
   personalityFor,
   ranksForValues,
@@ -365,7 +366,7 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  const through = race.finishedAt ?? (race.endAt && race.endAt < new Date() ? race.endAt : new Date());
+  const through = matchupThrough(race.finishedAt, race.endAt);
   const weeklyMatchups = race.startedAt
     ? buildWeeklyMatchups(
         enrichedPlayers.map(({ id, name }) => ({ id, name })),
@@ -433,9 +434,6 @@ export async function GET(req: NextRequest) {
     byDate.set("Live", live);
   }
 
-  const daysRemaining = race.endAt
-    ? Math.max(0, Math.ceil((race.endAt.getTime() - Date.now()) / 86_400_000))
-    : null;
 
   return NextResponse.json({
     race: {
@@ -446,7 +444,7 @@ export async function GET(req: NextRequest) {
       startedAt: race.startedAt?.toISOString() ?? null,
       endAt: race.endAt?.toISOString() ?? null,
       finishedAt: race.finishedAt?.toISOString() ?? null,
-      daysRemaining,
+      daysRemaining: daysRemaining(race.endAt),
       pricesAsOf: pricesAsOf?.toISOString() ?? race.finishedAt?.toISOString() ?? null,
       priceRefreshSeconds: 300,
     },

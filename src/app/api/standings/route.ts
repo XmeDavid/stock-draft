@@ -25,6 +25,7 @@ import {
 import { withPortfolioBaseline, withReturnBaseline } from "@/lib/profileHistory";
 import {
   buildWeeklyMatchups,
+  matchupThrough,
   daysLed,
   personalityFor,
   ranksForValues,
@@ -302,7 +303,7 @@ export async function GET(req: Request) {
     };
   });
 
-  const through = race.finishedAt ?? (race.endAt && race.endAt < new Date() ? race.endAt : new Date());
+  const through = matchupThrough(race.finishedAt, race.endAt);
   const weeklyMatchups = race.startedAt
     ? buildWeeklyMatchups(
         enrichedPlayers.map(({ id, name }) => ({ id, name })),

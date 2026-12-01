@@ -67,6 +67,8 @@ export async function GET(req: NextRequest) {
     perPickAmount: Number(race.perPickAmount),
     scheduledStartAt: race.scheduledStartAt?.toISOString() ?? null,
     endAt: race.endAt?.toISOString() ?? null,
+    startedAt: race.startedAt?.toISOString() ?? null,
+    finishedAt: race.finishedAt?.toISOString() ?? null,
     mvpLockedCount: mvpPositions.length,
     mvpPlayerIds: isAdmin ? mvpPositions.map((row) => row.position.playerId) : [],
     mvpRevealed,

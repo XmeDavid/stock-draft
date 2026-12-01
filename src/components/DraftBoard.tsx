@@ -28,6 +28,8 @@ export type DraftState = {
   perPickAmount: number;
   scheduledStartAt: string | null;
   endAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
   mvpLockedCount: number;
   mvpPlayerIds: number[];
   mvpRevealed: boolean;

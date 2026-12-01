@@ -1,3 +1,5 @@
+import { matchupThrough, matchupWeek, pairingsForWeek } from "@/lib/gamification";
+
 // Placeholders mirror the real layout's wrappers, padding, and text styles so
 // the page does not jump when data arrives.
 //
@@ -37,6 +39,9 @@ function Sample({ text = "", children, pulse = PULSE }: { text?: string; childre
   );
 }
 
+type RaceDates = { startedAt: string | null; finishedAt: string | null; endAt: string | null };
+const toDate = (iso: string | null) => (iso ? new Date(iso) : null);
+
 /** Zeros with as many digits as the days remaining, computed like the standings API. */
 function daysPlaceholder(endAt: string | null) {
   if (!endAt) return "—";
@@ -44,23 +49,33 @@ function daysPlaceholder(endAt: string | null) {
   return String(days).replace(/\d/g, "0");
 }
 
+/** This week's fixtures and week number, from the same schedule the standings API uses. */
+function currentFixtures(roster: { id: number; name: string }[], race: RaceDates) {
+  const startedAt = toDate(race.startedAt);
+  if (!startedAt) return { week: 1, pairs: [] };
+  const week = matchupWeek(startedAt, matchupThrough(toDate(race.finishedAt), toDate(race.endAt)));
+  const pairs = pairingsForWeek(roster, week);
+  // SeasonPanels shows `currentWeek || 1`, and currentWeek is 0 when there are no fixtures.
+  return { week: pairs.length > 0 ? week : 1, pairs };
+}
+
 /** Used before the draft payload, and so the roster, has arrived. */
-const DEFAULT_ROSTER = Array.from({ length: 5 }, () => ({ name: "Player name" }));
+const DEFAULT_ROSTER = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, name: "Player name" }));
 
 type SeasonSkeletonProps = {
   /** The race roster from the draft payload; sizes the legend, leaderboard, and panels. */
-  roster?: { name: string }[];
+  roster?: { id: number; name: string }[];
   currency?: string;
-  /** Race end, used to size the days-remaining placeholder. */
-  endAt?: string | null;
+  /** Race dates from the draft payload: size the days placeholder and pick this week's fixtures. */
+  race?: RaceDates;
   /** The quote controls and range picker only render while the race is running. */
   status?: "running" | "finished";
 };
 
 /** Placeholder for the season area (banner, chart, leaderboard, panels) while standings load. */
-export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", endAt = null, status = "running" }: SeasonSkeletonProps) {
+export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", race = { startedAt: null, finishedAt: null, endAt: null }, status = "running" }: SeasonSkeletonProps) {
   const running = status === "running";
-  const matchups = Array.from({ length: Math.floor(roster.length / 2) }, (_, i) => [roster[2 * i], roster[2 * i + 1]]);
+  const fixtures = currentFixtures(roster, race);
   return (
     <>
       <p role="status" className="sr-only">Loading standings…</p>
@@ -72,7 +87,7 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", endA
             {running ? "Race to year-end" : "Final standings"}
           </Sample>
           <Sample text="mt-1 text-2xl font-black" pulse={PULSE_ON_DARK}>
-            {running ? `${daysPlaceholder(endAt)} days remaining` : "The market has closed on this race."}
+            {running ? `${daysPlaceholder(race.endAt)} days remaining` : "The market has closed on this race."}
           </Sample>
         </div>
         <div className="text-left sm:text-right">
@@ -138,15 +153,15 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", endA
       <div className="grid gap-4 lg:grid-cols-2" aria-hidden>
         <section className="rounded-xl border border-gray-200 p-4 dark:border-gray-700">
           <Sample text="text-lg font-bold">Weekly head-to-head</Sample>
-          <Sample text="mb-3 text-sm tabular-nums">Week 00 · 3 points for a win, 1 for a draw</Sample>
+          <Sample text="mb-3 text-sm tabular-nums">{`Week ${fixtures.week} · 3 points for a win, 1 for a draw`}</Sample>
           <div className="space-y-2">
-            {matchups.length === 0 ? (
+            {fixtures.pairs.length === 0 ? (
               <Sample text="text-sm">Fixtures appear after the race starts.</Sample>
             ) : (
-              matchups.map(([a, b], i) => (
+              fixtures.pairs.map(([a, b], i) => (
                 <div key={i} className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-900">
                   <span className="min-w-0 wrap-anywhere"><Placeholder>{a.name}</Placeholder><small className="block font-mono"><Placeholder>+0.00%</Placeholder></small></span>
-                  <Line text="text-xs" width="w-5" />
+                  <Sample text="text-xs font-bold">VS</Sample>
                   <span className="min-w-0 text-right wrap-anywhere"><Placeholder>{b.name}</Placeholder><small className="block font-mono"><Placeholder>+0.00%</Placeholder></small></span>
                 </div>
               ))
@@ -189,7 +204,7 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", endA
  */
 export function PageSkeleton() {
   return (
-    <main className="mx-auto max-w-5xl space-y-6 p-4 sm:p-8">
+    <main className="mx-auto w-full min-w-0 max-w-5xl space-y-6 p-4 sm:p-8">
       <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/70 bg-white/75 p-4 shadow-sm backdrop-blur dark:border-white/10 dark:bg-gray-950/65 sm:p-5" aria-hidden>
         <div className="min-w-0">
           <Line text="mb-1 text-xs" width="w-36" />

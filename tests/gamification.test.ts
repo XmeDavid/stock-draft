@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWeeklyMatchups, daysLed, pairingsForWeek, personalityFor, ranksForValues } from "@/lib/gamification";
+import { buildWeeklyMatchups, daysLed, matchupThrough, matchupWeek, pairingsForWeek, personalityFor, ranksForValues } from "@/lib/gamification";
 
 describe("gamification", () => {
   it("calculates ranks and credits tied daily leaders", () => {
@@ -46,5 +46,25 @@ describe("gamification", () => {
     expect(matchup.returnA).toBeCloseTo(10);
     expect(matchup.returnB).toBeCloseTo(-10);
     expect(matchup.winnerId).toBe(1);
+  });
+});
+
+describe("matchup schedule helpers", () => {
+  it("counts weeks from the start date's UTC midnight", () => {
+    const startedAt = new Date("2026-09-01T08:00:00Z");
+    expect(matchupWeek(startedAt, new Date("2026-09-01T07:59:00Z"))).toBe(1);
+    expect(matchupWeek(startedAt, new Date("2026-09-07T23:59:59Z"))).toBe(1);
+    expect(matchupWeek(startedAt, new Date("2026-09-08T00:00:00Z"))).toBe(2);
+  });
+
+  it("stops the schedule at the finish, else at a passed end, else now", () => {
+    const now = new Date("2026-12-01T12:00:00Z");
+    const finishedAt = new Date("2026-11-20T00:00:00Z");
+    const pastEnd = new Date("2026-11-30T00:00:00Z");
+    const futureEnd = new Date("2026-12-31T00:00:00Z");
+    expect(matchupThrough(finishedAt, pastEnd, now)).toEqual(finishedAt);
+    expect(matchupThrough(null, pastEnd, now)).toEqual(pastEnd);
+    expect(matchupThrough(null, futureEnd, now)).toEqual(now);
+    expect(matchupThrough(null, null, now)).toEqual(now);
   });
 });

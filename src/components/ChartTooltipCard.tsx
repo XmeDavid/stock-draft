@@ -21,7 +21,7 @@ export default function ChartTooltipCard({ label, rows }: { label: string; rows:
           >
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: row.color }} />
-              <span className={`truncate ${row.emphasized ? "text-white" : "text-gray-300"}`}>{row.name}</span>
+              <span className={`max-w-28 truncate sm:max-w-48 ${row.emphasized ? "text-white" : "text-gray-300"}`}>{row.name}</span>
             </span>
             <span className="font-mono">{row.value}</span>
           </li>

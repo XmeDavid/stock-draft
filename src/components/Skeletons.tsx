@@ -37,6 +37,13 @@ function Sample({ text = "", children, pulse = PULSE }: { text?: string; childre
   );
 }
 
+/** Zeros with as many digits as the days remaining, computed like the standings API. */
+function daysPlaceholder(endAt: string | null) {
+  if (!endAt) return "—";
+  const days = Math.max(0, Math.ceil((Date.parse(endAt) - Date.now()) / 86_400_000));
+  return String(days).replace(/\d/g, "0");
+}
+
 /** Used before the draft payload, and so the roster, has arrived. */
 const DEFAULT_ROSTER = Array.from({ length: 5 }, () => ({ name: "Player name" }));
 
@@ -44,12 +51,14 @@ type SeasonSkeletonProps = {
   /** The race roster from the draft payload; sizes the legend, leaderboard, and panels. */
   roster?: { name: string }[];
   currency?: string;
+  /** Race end, used to size the days-remaining placeholder. */
+  endAt?: string | null;
   /** The quote controls and range picker only render while the race is running. */
   status?: "running" | "finished";
 };
 
 /** Placeholder for the season area (banner, chart, leaderboard, panels) while standings load. */
-export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", status = "running" }: SeasonSkeletonProps) {
+export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", endAt = null, status = "running" }: SeasonSkeletonProps) {
   const running = status === "running";
   const matchups = Array.from({ length: Math.floor(roster.length / 2) }, (_, i) => [roster[2 * i], roster[2 * i + 1]]);
   return (
@@ -57,13 +66,13 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", stat
       <p role="status" className="sr-only">Loading standings…</p>
 
       {/* Race banner: same grid and copy shapes as the real section in page.tsx. */}
-      <section className="grid gap-3 rounded-2xl bg-gray-900 p-5 shadow-xl sm:grid-cols-[1fr_auto] sm:items-center" aria-hidden>
+      <section className="grid gap-3 rounded-2xl bg-gray-900 p-5 tabular-nums shadow-xl sm:grid-cols-[1fr_auto] sm:items-center" aria-hidden>
         <div>
           <Sample text="text-sm uppercase tracking-widest" pulse={PULSE_ON_DARK}>
             {running ? "Race to year-end" : "Final standings"}
           </Sample>
           <Sample text="mt-1 text-2xl font-black" pulse={PULSE_ON_DARK}>
-            {running ? "00 days remaining" : "The market has closed on this race."}
+            {running ? `${daysPlaceholder(endAt)} days remaining` : "The market has closed on this race."}
           </Sample>
         </div>
         <div className="text-left sm:text-right">
@@ -99,15 +108,15 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", stat
 
       {/* Leaderboard: column header plus a two-line row per player, as in Leaderboard.tsx. */}
       <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-950/70" aria-hidden>
-        <div className="grid grid-cols-[2.5rem_1fr_auto_auto] gap-3 border-b border-gray-200 bg-gray-50 px-4 py-2 text-xs dark:border-gray-800 dark:bg-gray-900">
+        <div className="grid grid-cols-[2rem_minmax(0,1fr)_auto] sm:grid-cols-[2.5rem_1fr_auto_auto] gap-3 border-b border-gray-200 bg-gray-50 px-4 py-2 text-xs dark:border-gray-800 dark:bg-gray-900">
           <Line width="w-8" />
           <Line width="w-12" />
-          <Line width="w-10" />
+          <span className="hidden sm:block"><Line width="w-10" /></span>
           <span className="flex w-20 justify-end"><Line width="w-12" /></span>
         </div>
         {roster.map((_, i) => (
           <div key={i} className="border-b border-gray-200 last:border-b-0 dark:border-gray-800">
-            <div className="grid grid-cols-[2.5rem_1fr_auto_auto] items-center gap-3 p-4">
+            <div className="grid grid-cols-[2rem_minmax(0,1fr)_auto] sm:grid-cols-[2.5rem_1fr_auto_auto] items-center gap-3 p-4">
               <Line text="text-lg" width="w-4" />
               <span className="flex min-w-0 items-center gap-3">
                 <span className={`h-3 w-3 shrink-0 rounded-full ${PULSE}`} />
@@ -116,8 +125,10 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", stat
                   <Line text="text-xs" width="w-20" />
                 </span>
               </span>
-              <Sample text="font-mono text-sm">{`00,000.00 ${currency}`}</Sample>
-              <span className="flex w-20 justify-end"><Line width="w-16" /></span>
+              <span className="flex flex-col items-end sm:contents">
+                <Sample text="font-mono text-xs sm:text-sm">{`00,000.00 ${currency}`}</Sample>
+                <span className="flex w-20 justify-end"><Line width="w-16" /></span>
+              </span>
             </div>
           </div>
         ))}

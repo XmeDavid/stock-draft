@@ -76,14 +76,15 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
 
   return (
     <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-950/70">
-      <div className="grid grid-cols-[2.5rem_1fr_auto_auto] gap-3 border-b border-gray-200 bg-gray-50 px-4 py-2 text-xs font-bold uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:bg-gray-900">
-        <span>Rank</span><span>Player</span><span>Value</span><span className="w-20 text-right">Return</span>
+      {/* Phones stack value over return so the player column keeps its width. */}
+      <div className="grid grid-cols-[2rem_minmax(0,1fr)_auto] sm:grid-cols-[2.5rem_1fr_auto_auto] gap-3 border-b border-gray-200 bg-gray-50 px-4 py-2 text-xs font-bold uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:bg-gray-900">
+        <span>Rank</span><span>Player</span><span className="hidden sm:block">Value</span><span className="w-20 text-right">Return</span>
       </div>
       {players.map((p, i) => {
         const warning = staleWarning(p);
         return (
         <div key={p.id} className="border-b border-gray-200 last:border-b-0 dark:border-gray-800">
-          <button className="grid w-full cursor-pointer grid-cols-[2.5rem_1fr_auto_auto] items-center gap-3 p-4 text-left transition hover:bg-indigo-50/70 dark:hover:bg-indigo-950/20" onClick={() => {
+          <button className="grid w-full cursor-pointer grid-cols-[2rem_minmax(0,1fr)_auto] sm:grid-cols-[2.5rem_1fr_auto_auto] items-center gap-3 p-4 text-left transition hover:bg-indigo-50/70 dark:hover:bg-indigo-950/20" onClick={() => {
             const next = open === p.id ? null : p.id;
             setOpen(next);
             onOpenChange?.(next);
@@ -110,9 +111,11 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
                 </span>
               </span>
             </span>
-            <span className="font-mono text-sm font-semibold">{fmt(p.currentValue)} {currency}</span>
-            <span className={`w-20 text-right font-mono font-bold ${clean(p.gainPct) >= 0 ? "text-green-600" : "text-red-600"}`}>
-              {signed(p.gainPct)}
+            <span className="flex flex-col items-end sm:contents">
+              <span className="font-mono text-xs font-semibold sm:text-sm">{fmt(p.currentValue)} {currency}</span>
+              <span className={`w-20 text-right font-mono font-bold ${clean(p.gainPct) >= 0 ? "text-green-600" : "text-red-600"}`}>
+                {signed(p.gainPct)}
+              </span>
             </span>
           </button>
           {open === p.id && (

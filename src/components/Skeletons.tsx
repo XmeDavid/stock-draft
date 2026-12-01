@@ -39,11 +39,10 @@ function Sample({ text = "", children, pulse = PULSE }: { text?: string; childre
   );
 }
 
-/** Zeros with as many digits as the days remaining, computed like the standings API. */
-function daysPlaceholder(endAt: string | null) {
-  if (!endAt) return "—";
-  const days = Math.max(0, Math.ceil((Date.parse(endAt) - Date.now()) / 86_400_000));
-  return String(days).replace(/\d/g, "0");
+/** Zeros with as many digits as the server's days-remaining count; two digits before it is known. */
+function daysPlaceholder(days: number | null | undefined) {
+  if (days === null) return "—";
+  return days === undefined ? "00" : String(days).replace(/\d/g, "0");
 }
 
 /**
@@ -66,8 +65,8 @@ type SeasonSkeletonProps = {
   /** The race roster from the draft payload; sizes the legend, leaderboard, and panels. */
   roster?: { id: number; name: string }[];
   currency?: string;
-  /** Race end from the draft payload, to size the days-remaining placeholder. */
-  endAt?: string | null;
+  /** Server-computed days remaining from the draft payload, to size the countdown placeholder. */
+  daysRemaining?: number | null;
   /** Current matchup week from the draft payload; see `currentFixtures`. */
   matchupWeek?: number | null;
   /** The quote controls and range picker only render while the race is running. */
@@ -75,7 +74,7 @@ type SeasonSkeletonProps = {
 };
 
 /** Placeholder for the season area (banner, chart, leaderboard, panels) while standings load. */
-export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", endAt = null, matchupWeek, status = "running" }: SeasonSkeletonProps) {
+export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", daysRemaining, matchupWeek, status = "running" }: SeasonSkeletonProps) {
   const running = status === "running";
   const fixtures = currentFixtures(roster, matchupWeek);
   return (
@@ -89,7 +88,7 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", endA
             {running ? "Race to year-end" : "Final standings"}
           </Sample>
           <Sample text="mt-1 text-2xl font-black" pulse={PULSE_ON_DARK}>
-            {running ? `${daysPlaceholder(endAt)} days remaining` : "The market has closed on this race."}
+            {running ? `${daysPlaceholder(daysRemaining)} days remaining` : "The market has closed on this race."}
           </Sample>
         </div>
         <div className="text-left sm:text-right">

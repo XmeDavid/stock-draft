@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { latestSnapshotCutoff, parseSnapshotHours } from "@/lib/raceClock";
+import { daysRemaining, latestSnapshotCutoff, parseSnapshotHours } from "@/lib/raceClock";
 
 describe("parseSnapshotHours", () => {
   it("parses a comma-separated list, sorted and deduped", () => {
@@ -35,5 +35,18 @@ describe("latestSnapshotCutoff", () => {
   it("treats the exact cutoff instant as passed", () => {
     expect(latestSnapshotCutoff(new Date("2026-08-04T12:00:00Z"), hours))
       .toEqual(new Date("2026-08-04T12:00:00Z"));
+  });
+});
+
+describe("daysRemaining", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  it("rounds partial days up and never goes negative", () => {
+    expect(daysRemaining(new Date("2026-12-31T21:00:00Z"), now)).toBe(31);
+    expect(daysRemaining(new Date("2026-12-01T12:00:01Z"), now)).toBe(1);
+    expect(daysRemaining(new Date("2026-11-30T00:00:00Z"), now)).toBe(0);
+  });
+
+  it("is null without an end date", () => {
+    expect(daysRemaining(null, now)).toBeNull();
   });
 });

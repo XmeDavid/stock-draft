@@ -7,6 +7,11 @@ import { runSnapshot } from "@/lib/snapshot";
 import { startRace } from "@/lib/startRace";
 
 /** UTC hours (0-23) at which a daily snapshot is due; last one of the day is canonical. */
+/** Whole days left until the race ends, never negative; null without an end date. */
+export function daysRemaining(endAt: Date | null, now = Date.now()): number | null {
+  return endAt ? Math.max(0, Math.ceil((endAt.getTime() - now) / 86_400_000)) : null;
+}
+
 export function parseSnapshotHours(raw: string | undefined): number[] {
   const hours = [...new Set(
     (raw ?? "")

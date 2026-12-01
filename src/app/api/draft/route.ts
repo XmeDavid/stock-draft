@@ -3,7 +3,7 @@ import { asc, eq, isNotNull } from "drizzle-orm";
 import { assets, players, positions } from "@db/schema";
 import { getDb } from "@/lib/db";
 import { getRace } from "@/lib/race";
-import { advanceRaceClock } from "@/lib/raceClock";
+import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
 import { turnFor } from "@/lib/draftOrder";
 import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
 import { SESSION_COOKIE, verifySession } from "@/lib/session";
@@ -68,6 +68,7 @@ export async function GET(req: NextRequest) {
     perPickAmount: Number(race.perPickAmount),
     scheduledStartAt: race.scheduledStartAt?.toISOString() ?? null,
     endAt: race.endAt?.toISOString() ?? null,
+    daysRemaining: daysRemaining(race.endAt),
     matchupWeek: race.startedAt ? matchupWeek(race.startedAt, matchupThrough(race.finishedAt, race.endAt)) : null,
     mvpLockedCount: mvpPositions.length,
     mvpPlayerIds: isAdmin ? mvpPositions.map((row) => row.position.playerId) : [],

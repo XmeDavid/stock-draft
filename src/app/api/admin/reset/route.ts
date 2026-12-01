@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { ACTION_LOG_SYMBOL } from "@/lib/corporateActions";
 import { assets, players, positions, races, snapshots } from "@db/schema";
 import { getDb } from "@/lib/db";
 import { isResetConfirmation } from "@/lib/resetConfirmation";
@@ -22,6 +24,10 @@ export async function POST(req: Request) {
     }
 
     await getDb().transaction(async (tx) => {
+      // Same lock order as every other writer (action log, then race row, then
+      // snapshots), so a reset cannot deadlock with a snapshot or an action.
+      await tx.select({ id: assets.id }).from(assets).where(eq(assets.symbol, ACTION_LOG_SYMBOL)).for("update");
+      await tx.select({ id: races.id }).from(races).where(eq(races.id, 1)).for("update");
       await tx.delete(snapshots);
       await tx.delete(positions);
       await tx.delete(players);

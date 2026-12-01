@@ -11,11 +11,18 @@ const mocks = vi.hoisted(() => {
     void table;
     return { values };
   });
+  const locked = vi.fn((table: unknown) => {
+    void table;
+  });
+  const select = vi.fn(() => ({
+    from: (table: unknown) => ({ where: () => ({ for: async () => locked(table) }) }),
+  }));
   const transaction = vi.fn(async (callback: (tx: {
     delete: typeof deleteRows;
     insert: typeof insert;
-  }) => Promise<void>) => callback({ delete: deleteRows, insert }));
-  return { deleteRows, values, insert, transaction };
+    select: typeof select;
+  }) => Promise<void>) => callback({ delete: deleteRows, insert, select }));
+  return { deleteRows, values, insert, select, locked, transaction };
 });
 
 vi.mock("@/lib/db", () => ({
@@ -54,6 +61,8 @@ describe("admin game reset route", () => {
     const response = await POST(request(RESET_CONFIRMATION, "admin-secret"));
     expect(response.status).toBe(200);
     expect(mocks.transaction).toHaveBeenCalledOnce();
+    // Locks the action log, then the race row, before deleting: the order every writer uses.
+    expect(mocks.locked.mock.calls.map(([table]) => table)).toEqual([assets, races]);
     expect(mocks.deleteRows.mock.calls.map(([table]) => table)).toEqual([
       snapshots,
       positions,

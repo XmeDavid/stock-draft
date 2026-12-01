@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableColumns } from "drizzle-orm";
-import { assets, players, positions } from "@db/schema";
+import { assets, players, positions, races } from "@db/schema";
 import {
   AlreadyAppliedError,
   CorruptActionLogError,
@@ -178,6 +178,7 @@ beforeEach(() => {
   mocks.tables.clear();
   mocks.nextId.value = 100;
   mocks.mappings.length = 0;
+  rowsOf(races).push({ id: 1, status: "running" });
   rowsOf(players).push({ id: 10, name: "Ada" }, { id: 11, name: "Grace" });
   rowsOf(assets).push(asset(5, "ACME"), asset(9, "BUYER"), asset(1, "CASH", { type: "cash", priceSource: "none", sourceId: "" }));
   rowsOf(positions).push(position(1, 10, 5), position(2, 10, 9), position(3, 11, 5));
@@ -223,6 +224,26 @@ describe("fix 3: conversion when the player already holds the acquirer", () => {
     expect(positionRow(3)).toMatchObject({ assetId: 9, quantity: 5 });
     expect(storedLog().lineageByPosition["1"]).toEqual([5]);
     expect(summary).toMatch(/BUYER~ACME/);
+  });
+});
+
+describe("writers recheck the race phase under the lock", () => {
+  // The race finished while these writers waited on the action-log lock:
+  // they must not change the book behind the final snapshot.
+  beforeEach(() => {
+    rowsOf(races)[0].status = "finished";
+  });
+
+  it("refuses an admin split with a 409", async () => {
+    await expect(executeCorporateAction({ kind: "split", symbol: "ACME", ratio: 2, effectiveAt: EX_DATE }))
+      .rejects.toMatchObject({ status: 409 });
+    expect(positionRow(1).quantity).toBe(10);
+  });
+
+  it("applies no Yahoo split", async () => {
+    const applied = await applyPendingSplits(new Map([["ACME", [{ id: "e", date: EX_DATE + 3600, numerator: 2, denominator: 1 }]]]));
+    expect(applied).toEqual([]);
+    expect(positionRow(1).quantity).toBe(10);
   });
 });
 

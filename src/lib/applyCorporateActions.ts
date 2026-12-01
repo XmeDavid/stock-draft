@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { assets, players, positions } from "@db/schema";
+import { assets, players, positions, races } from "@db/schema";
 import { getDb, type AppDb } from "@/lib/db";
 import { getRace } from "@/lib/race";
 import { fetchYahooSplitEvents, resolveTicker } from "@/lib/prices";
@@ -62,7 +62,16 @@ export async function readActionLogOrReport(context: string): Promise<ActionLog 
   }
 }
 
-async function lockLog(tx: Executor): Promise<{ id: number; log: ActionLog }> {
+/**
+ * Locks the action log, then the race row (always in that order, as snapshots
+ * and reset do). Unless `requireRunning` is false it then refuses with 409 when
+ * the race is no longer running: a writer that waited on the lock while the
+ * race finished must not change the book behind the final snapshot.
+ */
+async function lockLog(
+  tx: Executor,
+  { requireRunning = true }: { requireRunning?: boolean } = {},
+): Promise<{ id: number; log: ActionLog }> {
   await tx.insert(assets).values({
     symbol: ACTION_LOG_SYMBOL,
     name: JSON.stringify(emptyActionLog()),
@@ -73,6 +82,12 @@ async function lockLog(tx: Executor): Promise<{ id: number; log: ActionLog }> {
   }).onConflictDoNothing();
   const [row] = await tx.select().from(assets).where(eq(assets.symbol, ACTION_LOG_SYMBOL)).limit(1).for("update");
   if (!row) throw new Error("Corporate action log could not be loaded");
+  if (requireRunning) {
+    const [race] = await tx.select({ status: races.status }).from(races).where(eq(races.id, 1)).limit(1).for("update");
+    if (race?.status !== "running") {
+      throw httpError(`Corporate actions can be recorded while the race is running (status: ${race?.status ?? "missing"})`, 409);
+    }
+  }
   // Throws on a corrupt payload, which rolls the transaction back before anything is overwritten.
   return { id: row.id, log: parseActionLog(row.name) };
 }
@@ -316,6 +331,10 @@ export async function applyPendingSplits(
       await saveLog(tx, logId, log);
     }
     return applied;
+  }).catch((error) => {
+    // The race finished while this waited on the lock: nothing to apply any more.
+    if ((error as { status?: number }).status === 409) return [];
+    throw error;
   });
   if (result.length > 0) clearQuoteCaches();
   return result;
@@ -389,7 +408,8 @@ export async function writeAtActionRevision(
   write: (tx: Executor) => Promise<void>,
 ): Promise<boolean> {
   return getDb().transaction(async (tx) => {
-    const { log } = await lockLog(tx);
+    // The snapshot writer checks the race phase itself under the race-row lock.
+    const { log } = await lockLog(tx, { requireRunning: false });
     if (log.revision !== revision) return false;
     await write(tx);
     return true;

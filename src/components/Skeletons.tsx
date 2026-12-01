@@ -25,7 +25,7 @@ function Line({ text = "", width, pulse = PULSE }: { text?: string; width: strin
 
 /** Inline sample copy, hidden behind a pulse, that wraps where the real copy will. */
 export function Placeholder({ children, pulse = PULSE }: { children: string; pulse?: string }) {
-  return <span className={`rounded box-decoration-clone text-transparent select-none ${pulse}`}>{children}</span>;
+  return <span aria-hidden className={`rounded box-decoration-clone text-transparent select-none ${pulse}`}>{children}</span>;
 }
 
 /** A block of sample copy. `text` takes the real text's font classes. */
@@ -89,8 +89,8 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", stat
         <Pulse className="h-[360px] w-full" />
         <div className="mt-2 flex flex-wrap gap-1.5">
           {roster.map((player, i) => (
-            <span key={i} className={`flex items-center gap-1.5 rounded-full border border-transparent px-2.5 py-1 text-xs font-semibold text-transparent select-none ${PULSE}`}>
-              <span className="h-2 w-2" />
+            <span key={i} className={`flex max-w-full items-center gap-1.5 rounded-full border border-transparent px-2.5 py-1 text-xs font-semibold text-transparent wrap-anywhere select-none ${PULSE}`}>
+              <span className="h-2 w-2 shrink-0" />
               {player.name}
             </span>
           ))}
@@ -134,9 +134,9 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", stat
             ) : (
               matchups.map(([a, b], i) => (
                 <div key={i} className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-900">
-                  <span><Placeholder>{a.name}</Placeholder><small className="block font-mono"><Placeholder>+0.00%</Placeholder></small></span>
+                  <span className="min-w-0 wrap-anywhere"><Placeholder>{a.name}</Placeholder><small className="block font-mono"><Placeholder>+0.00%</Placeholder></small></span>
                   <Line text="text-xs" width="w-5" />
-                  <span className="text-right"><Placeholder>{b.name}</Placeholder><small className="block font-mono"><Placeholder>+0.00%</Placeholder></small></span>
+                  <span className="min-w-0 text-right wrap-anywhere"><Placeholder>{b.name}</Placeholder><small className="block font-mono"><Placeholder>+0.00%</Placeholder></small></span>
                 </div>
               ))
             )}
@@ -148,7 +148,7 @@ export function SeasonSkeleton({ roster = DEFAULT_ROSTER, currency = "USD", stat
             {roster.map((player, i) => (
               <div key={i} className="flex items-center gap-3">
                 <span className="w-5"><Line width="w-3" /></span>
-                <span className="flex-1 font-semibold"><Placeholder>{player.name}</Placeholder></span>
+                <span className="min-w-0 flex-1 font-semibold wrap-anywhere"><Placeholder>{player.name}</Placeholder></span>
                 <Placeholder>0W 0D 0L</Placeholder>
                 <span className="flex w-8 justify-end"><Line width="w-5" /></span>
               </div>

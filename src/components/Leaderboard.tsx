@@ -42,6 +42,13 @@ const clean = (n: number) => Math.abs(n) < 0.005 ? 0 : n;
 const fmt = (n: number, d = 2) => clean(n).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
 const signed = (n: number) => `${clean(n) >= 0 ? "+" : ""}${fmt(n)}%`;
 
+function staleWarning(p: Player) {
+  if (!p.stale) return null;
+  return p.positions.some((position) => position.possibleCorporateAction)
+    ? { label: "corporate action", detail: "A holding stopped pricing. The value is the last snapshot, not the starting price, until an admin records the corporate action." }
+    : { label: "stale", detail: "Some prices unavailable — showing last known" };
+}
+
 export default function Leaderboard({ players, currency, onOpenChange }: {
   players: Player[];
   currency: string;
@@ -72,7 +79,9 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
       <div className="grid grid-cols-[2.5rem_1fr_auto_auto] gap-3 border-b border-gray-200 bg-gray-50 px-4 py-2 text-xs font-bold uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:bg-gray-900">
         <span>Rank</span><span>Player</span><span>Value</span><span className="w-20 text-right">Return</span>
       </div>
-      {players.map((p, i) => (
+      {players.map((p, i) => {
+        const warning = staleWarning(p);
+        return (
         <div key={p.id} className="border-b border-gray-200 last:border-b-0 dark:border-gray-800">
           <button className="grid w-full cursor-pointer grid-cols-[2.5rem_1fr_auto_auto] items-center gap-3 p-4 text-left transition hover:bg-indigo-50/70 dark:hover:bg-indigo-950/20" onClick={() => {
             const next = open === p.id ? null : p.id;
@@ -84,20 +93,18 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
               <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: p.color }} />
               <span className="min-w-0">
                 <span className="block truncate font-semibold">{p.name}</span>
-                {/* One line, so the collapsed row keeps the skeleton's height; the strategy is in full below. */}
-                <span className={`block truncate text-xs font-semibold ${
+                {/* One line, so the collapsed row keeps the skeleton's height. The text
+                    truncates but the warning never does; both are in full when expanded. */}
+                <span className={`flex min-w-0 text-xs font-semibold ${
                   p.rankMovement > 0 ? "text-green-600" : p.rankMovement < 0 ? "text-red-600" : "text-gray-400"
                 }`}>
-                  {p.rankMovement > 0 ? `↑${p.rankMovement}` : p.rankMovement < 0 ? `↓${Math.abs(p.rankMovement)}` : "No rank change"}
-                  {p.strategy ? ` · ${p.strategy}` : ""}
-                  {p.stale && (
-                    <span
-                      className="ml-2 text-amber-500"
-                      title={p.positions.some((position) => position.possibleCorporateAction)
-                        ? "A holding stopped pricing. The value is the last snapshot, not the starting price, until an admin records the corporate action."
-                        : "Some prices unavailable — showing last known"}
-                    >
-                      ⚠ {p.positions.some((position) => position.possibleCorporateAction) ? "corporate action" : "stale"}
+                  <span className="truncate">
+                    {p.rankMovement > 0 ? `↑${p.rankMovement}` : p.rankMovement < 0 ? `↓${Math.abs(p.rankMovement)}` : "No rank change"}
+                    {p.strategy ? ` · ${p.strategy}` : ""}
+                  </span>
+                  {warning && (
+                    <span className="ml-2 shrink-0 text-amber-500" title={warning.detail}>
+                      ⚠<span className="sr-only sm:not-sr-only"> {warning.label}</span>
                     </span>
                   )}
                 </span>
@@ -111,6 +118,9 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
           {open === p.id && (
             <div className="border-t border-gray-200 dark:border-gray-700">
               <div className="grid gap-3 bg-gray-50 p-3 text-sm sm:grid-cols-2 lg:grid-cols-5 dark:bg-gray-900/50">
+                {warning && (
+                  <p className="text-amber-700 sm:col-span-2 lg:col-span-5 dark:text-amber-400">⚠ {warning.detail}</p>
+                )}
                 {p.strategy && (
                   <div className="sm:col-span-2 lg:col-span-5"><span className="block text-xs text-gray-500">Strategy</span>{p.strategy}</div>
                 )}
@@ -187,7 +197,8 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
             </div>
           )}
         </div>
-      ))}
+        );
+      })}
     </section>
   );
 }

@@ -35,9 +35,9 @@ export default function SeasonPanels({
           {current.length === 0 && <p className="text-sm text-gray-500">Fixtures appear after the race starts.</p>}
           {current.map((matchup) => (
             <div key={`${matchup.week}-${matchup.playerA.id}-${matchup.playerB.id}`} className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-900">
-              <span className={matchup.winnerId === matchup.playerA.id ? "font-bold" : ""}>{matchup.playerA.name}<small className="block font-mono text-gray-500">{pct(matchup.returnA)}</small></span>
+              <span className={`min-w-0 wrap-anywhere ${matchup.winnerId === matchup.playerA.id ? "font-bold" : ""}`}>{matchup.playerA.name}<small className="block font-mono text-gray-500">{pct(matchup.returnA)}</small></span>
               <span className="text-xs font-bold text-gray-400">VS</span>
-              <span className={`text-right ${matchup.winnerId === matchup.playerB.id ? "font-bold" : ""}`}>{matchup.playerB.name}<small className="block font-mono text-gray-500">{pct(matchup.returnB)}</small></span>
+              <span className={`min-w-0 text-right wrap-anywhere ${matchup.winnerId === matchup.playerB.id ? "font-bold" : ""}`}>{matchup.playerB.name}<small className="block font-mono text-gray-500">{pct(matchup.returnB)}</small></span>
             </div>
           ))}
         </div>
@@ -49,7 +49,7 @@ export default function SeasonPanels({
           {weekly.table.map((row, index) => (
             <div key={row.playerId} className="flex items-center gap-3">
               <span className="w-5 font-bold">{index + 1}</span>
-              <span className="flex-1 font-semibold">{row.name}</span>
+              <span className="min-w-0 flex-1 font-semibold wrap-anywhere">{row.name}</span>
               <span className="text-gray-500">{row.wins}W {row.draws}D {row.losses}L</span>
               <span className="w-8 text-right font-mono font-bold">{row.points}</span>
             </div>
@@ -62,7 +62,7 @@ export default function SeasonPanels({
           <h2 className="text-xl font-black">Season awards</h2>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {awards.map((award) => (
-              <div key={award.title} className="rounded-lg bg-white p-4 text-center shadow-sm dark:bg-gray-900">
+              <div key={award.title} className="rounded-lg bg-white p-4 text-center shadow-sm wrap-anywhere dark:bg-gray-900">
                 <span className="text-2xl">🏆</span>
                 <h3 className="mt-1 font-bold">{award.title}</h3>
                 <p>{award.player}</p>

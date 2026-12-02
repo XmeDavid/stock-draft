@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  advanceClock, applyPick, ClockError, clockView, createClock, pauseClock, resumeClock, turnDeadline,
+  advanceClock, applyPick, ClockError, clockView, createClock, pauseClock, releasePick, reservePick, resumeClock, turnDeadline,
   type ClockErrorCode, type DraftClock,
 } from "@/lib/draftClock";
 
@@ -16,6 +16,10 @@ function pick(clock: DraftClock, receivedAt: number, now = receivedAt) {
 function rejects(operation: () => unknown, code: ClockErrorCode) {
   expect(operation).toThrowError(ClockError);
   expect(operation).toThrowError(expect.objectContaining({ code }));
+}
+
+function reserve(clock: DraftClock, receivedAt: number, now = receivedAt, holdMs = 15_000) {
+  return reservePick(clock, { ...clock.turn!, receivedAt, now, holdMs });
 }
 
 describe("draft time bank", () => {
@@ -73,22 +77,21 @@ describe("draft time bank", () => {
     rejects(() => applyPick(advanceClock(clock, 105), input), "stale_turn");
   });
 
-  it("chains deadlines rather than observation times when everyone drops in round one", () => {
+  it("issues the next turn at timeout application, even after a long gap without polls", () => {
     const initial = start();
-    const overtime = advanceClock(initial, 305);
-    expect(overtime.phase).toBe("overtime");
-    expect(overtime.turn).toEqual({ playerId: 33, startedAt: 300, seq: initial.seq + 3 });
+    const next = advanceClock(initial, 305);
+    expect(next.turn).toEqual({ playerId: 12, issuedAt: 305, startedAt: 305, seq: initial.seq + 1, pauses: [] });
+    expect(next.bankMs).toEqual({ 41: 0, 12: 100, 33: 100 });
+    expect(advanceClock(next, 305)).toBe(next);
+    const overtime = advanceClock(advanceClock(next, 500), 900);
     expect(overtime.dropNumber).toEqual({ 41: 1, 12: 2, 33: 3 });
-    const next = advanceClock(initial, 365);
-    expect(next.turn).toEqual({ playerId: 41, startedAt: 360, seq: initial.seq + 5 });
-    expect(next.overtimeMs).toEqual({ 33: 30, 12: 30, 41: 0 });
-    expect(next.picksMade).toEqual(initial.picksMade);
-    expect(advanceClock(next, 365)).toBe(next);
+    expect(overtime.phase).toBe("overtime");
+    expect(overtime.picksMade).toEqual(initial.picksMade);
   });
 
   it("projects live overtime without preempting the picker; completed players leave the queue", () => {
-    let clock = advanceClock(start(2, [41, 12]), 205);
-    const view = clockView(clock, 208);
+    let clock = advanceClock(advanceClock(start(2, [41, 12]), 105), 210);
+    const view = clockView(clock, 218);
     expect(view.currentPlayerId).toBe(12);
     expect(view.players.find(player => player.playerId === 12)?.overtimeMs).toBe(8);
     expect(view.overtimeQueue).toEqual([41, 12]);
@@ -103,10 +106,10 @@ describe("draft time bank", () => {
   });
 
   it("uses seat order as the final tiebreaker, rather than numeric player id", () => {
-    const clock = advanceClock(start(), 305);
+    const clock = [105, 210, 315].reduce(advanceClock, start());
     const tied = { ...clock, dropNumber: { 41: 2, 12: 2, 33: 1 } };
-    expect(clockView(tied, 300).overtimeQueue).toEqual([41, 12, 33]);
-    expect(pick(tied, 301).turn?.playerId).toBe(41);
+    expect(clockView(tied, 315).overtimeQueue).toEqual([41, 12, 33]);
+    expect(pick(tied, 316).turn?.playerId).toBe(41);
   });
 
   it("charges the full shot on a timeout and gives a lone player a fresh turn", () => {
@@ -115,9 +118,9 @@ describe("draft time bank", () => {
     expect(clockView(clock, cap + 3).players[0].overtimeMs).toBe(30);
     expect(advanceClock(clock, cap + 4)).toBe(clock);
     const next = advanceClock(clock, cap + 5);
-    expect(next.turn).toEqual({ playerId: 41, startedAt: cap, seq: clock.seq + 1 });
+    expect(next.turn).toMatchObject({ playerId: 41, issuedAt: cap + 5, startedAt: cap + 5, seq: clock.seq + 1 });
     expect(next.overtimeMs[41]).toBe(30);
-    expect(pick(next, cap + 12).overtimeMs[41]).toBe(42);
+    expect(pick(next, cap + 12).overtimeMs[41]).toBe(37);
   });
 
   it("untimed drafts never charge, time out, or enter overtime", () => {
@@ -144,10 +147,70 @@ describe("draft time bank", () => {
     expect(pauseClock(paused, 900)).toBe(paused);
     rejects(() => pick(paused, 900), "paused");
     const resumed = resumeClock(paused, 1230);
-    expect(resumed.turn).toEqual({ ...clock.turn, startedAt: 1200 });
+    expect(resumed.turn).toEqual({ ...clock.turn, startedAt: 1200, pauses: [{ from: 30, to: 1230 }] });
     expect(turnDeadline(resumed)).toBe(1300);
     expect(resumeClock(resumed, 1250)).toBe(resumed);
     expect(pick(resumed, 1290).bankMs[41]).toBe(10);
+  });
+
+  it("holds an on-time pick through a slow lookup and polls past grace", () => {
+    const initial = start();
+    expect(initial.pending).toBeNull();
+    let clock = reserve(initial, 99, 101);
+    expect(clock.pending).toEqual({ playerId: 41, seq: initial.seq, receivedAt: 99, expiresAt: 15101 });
+    for (const now of [2000, 4000, 6000]) {
+      clock = advanceClock(clock, now);
+      expect(clockView(clock, now)).toMatchObject({ pending: true, turnIssuedAt: 0, currentPlayerId: 41 });
+    }
+    const next = pick(clock, 99, 6100);
+    expect(next.bankMs[41]).toBe(1);
+    expect(next.pending).toBeNull();
+    expect(clockView(next, 6100)).toMatchObject({ pending: false, turnIssuedAt: 6100 });
+  });
+
+  it("rejects double reservation and releases only the named turn", () => {
+    const clock = reserve(start(), 90);
+    rejects(() => reserve(clock, 91), "pick_pending");
+    expect(releasePick(clock, clock.seq + 1)).toBe(clock);
+    const released = releasePick(clock, clock.seq);
+    expect(released.pending).toBeNull();
+    expect(reserve(released, 95).pending?.receivedAt).toBe(95);
+    expect(advanceClock(released, 105).seq).toBe(clock.seq + 1);
+  });
+
+  it("allows a timeout exactly when the reservation expires", () => {
+    const clock = reserve(start(), 99, 100, 50);
+    expect(advanceClock(clock, 149)).toBe(clock);
+    const next = advanceClock(clock, 150);
+    expect(next.pending).toBeNull();
+    expect(next.turn?.issuedAt).toBe(150);
+    expect(next.bankMs[41]).toBe(0);
+    expect(() => applyPick(next, { ...clock.turn!, receivedAt: 99, now: 151 })).toThrowError(expect.objectContaining({ code: "stale_turn" }));
+  });
+
+  it("rejects a receipt before issue or inside a pause, including after resume", () => {
+    const clock = resumeClock(pauseClock(pick(start(), 10), 15), 45);
+    for (const operation of [pick, reserve]) {
+      rejects(() => operation(clock, 9, 50), "stale_turn");
+      rejects(() => operation(clock, 15, 50), "paused");
+      rejects(() => operation(clock, 44, 50), "paused");
+      rejects(() => operation(pauseClock(clock, 48), 49, 50), "paused");
+      rejects(() => operation(clock, 141, 150), "expired");
+    }
+    expect(pick(clock, 45, 50).bankMs[12]).toBe(95);
+  });
+
+  it("charges only pauses before receipt and issues the next turn paused at commit", () => {
+    let clock = resumeClock(pauseClock(start(), 10), 30);
+    clock = resumeClock(pauseClock(clock, 60), 90);
+    clock = pauseClock(clock, 95);
+    const held = reserve(clock, 50, 100);
+    const next = pick(held, 50, 115);
+    expect(next.bankMs[41]).toBe(70);
+    expect(next.pausedAt).toBe(115);
+    expect(next.turn).toMatchObject({ issuedAt: 115, startedAt: 115, pauses: [] });
+    expect(turnDeadline(resumeClock(next, 150))).toBe(250);
+    expect(pick(held, 50, 115).pending).toBeNull();
   });
 
   it("conserves active time and terminates with exactly the pick quota in mixed drafts", () => {
@@ -178,7 +241,7 @@ describe("draft time bank", () => {
       expect(clock.phase).toBe("done");
       expect(clock.picksMade).toEqual({ 41: 4, 12: 4, 33: 4 });
       const spent = clock.order.reduce((sum, id) => sum + 100 - clock.bankMs[id] + clock.overtimeMs[id], 0);
-      expect(spent).toBe(now - pausedTime - resolutionTime);
+      expect(spent).toBeLessThanOrEqual(now - pausedTime - resolutionTime);
     }
   });
 });

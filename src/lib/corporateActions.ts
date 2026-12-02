@@ -614,6 +614,11 @@ function isCashListing(listing: Pick<Listing, "symbol" | "type" | "priceSource">
     || listing.symbol === ACTION_LOG_SYMBOL;
 }
 
+function tracksInstrument(listing: Listing, instrument: Pick<Listing, "sourceId" | "priceSource">): boolean {
+  return !!instrument.sourceId && !isCashListing(listing)
+    && listing.priceSource === instrument.priceSource && listing.sourceId === instrument.sourceId;
+}
+
 /** Other held listings quoted off the same Yahoo ticker (successor rows) need their own entry. */
 function siblingNote(holdings: Holding[], listing: Listing): string {
   if (listing.priceSource !== "yahoo" || !listing.sourceId) return "";
@@ -697,6 +702,27 @@ export function planSplit(
   };
 }
 
+function dealSource(holdings: Holding[], listings: Listing[], symbol: string) {
+  const hasShorts = holdings.some(holding => holding.side === "short");
+  if (!hasShorts) {
+    const matches = holdingsForSymbol(holdings, symbol);
+    const listing = requireListing(listings, matches[0].assetId);
+    return { listing, affected: [listing], matches, hasShorts };
+  }
+  const key = symbol.trim().toUpperCase();
+  const named = listings.find(item => item.symbol.toUpperCase() === key);
+  if (named && isCashListing(named)) {
+    throw new CorporateActionError(`${named.symbol} is already cash`);
+  }
+  const instrument = named ?? { priceSource: "yahoo", sourceId: key };
+  const affected = named && !named.sourceId ? [named] : listings.filter(item => tracksInstrument(item, instrument));
+  const listing = named ?? affected.sort((left, right) => left.id - right.id)[0];
+  const assetIds = new Set(affected.map(item => item.id));
+  const matches = holdings.filter(holding => assetIds.has(holding.assetId));
+  if (!listing || !matches.length) throw new CorporateActionError(`No drafted position uses ${key}`);
+  return { listing, affected, matches, hasShorts };
+}
+
 export function planCashBuyout(
   holdings: Holding[],
   listings: Listing[],
@@ -705,19 +731,8 @@ export function planCashBuyout(
   options: { effectiveAt?: number } = {},
 ): CorporatePlan {
   assertRatio(cashPerShare);
-  const hasShorts = holdings.some(holding => holding.side === "short");
-  const key = symbol.trim().toUpperCase();
-  const listing = hasShorts ? listings.find(item => item.symbol.toUpperCase() === key)
-    : requireListing(listings, holdingsForSymbol(holdings, symbol)[0].assetId);
-  if (!listing) throw new CorporateActionError(`No drafted position uses ${key}`);
-  if (isCashListing(listing)) {
-    throw new CorporateActionError(`${listing.symbol} is already cash`);
-  }
-  const affected = hasShorts && listing.sourceId ? listings.filter(item => !isCashListing(item)
-    && item.priceSource === listing.priceSource && item.sourceId === listing.sourceId) : [listing];
-  const assetIds = new Set(affected.map(item => item.id));
-  const matches = holdings.filter(holding => assetIds.has(holding.assetId));
-  if (!matches.length) throw new CorporateActionError(`No drafted position uses ${key}`);
+  const { listing, affected, matches, hasShorts } = dealSource(holdings, listings, symbol);
+  if (isCashListing(listing)) throw new CorporateActionError(`${listing.symbol} is already cash`);
   const effectiveAt = options.effectiveAt ?? nowSeconds();
   return {
     summary: `Cash buyout of ${listing.symbol} at ${cashPerShare} per share${hasShorts ? "" : siblingNote(holdings, listing)}`,
@@ -761,84 +776,75 @@ export function planStockConversion(
   if (from === acquirerSymbol) {
     throw new CorporateActionError(`Use a split to adjust ${from}; a stock deal needs the acquirer's ticker`);
   }
-  const matches = holdingsForSymbol(holdings, from);
-  const sourceListing = requireListing(listings, matches[0].assetId);
+  const { listing: sourceListing, matches, hasShorts } = dealSource(holdings, listings, from);
   if (sourceListing.symbol === ACTION_LOG_SYMBOL || sourceListing.symbol === "CASH") {
     throw new CorporateActionError("That listing cannot be converted");
   }
-  const acquirerListing = listings.find((listing) =>
-    listing.symbol.toUpperCase() === acquirerSymbol && listing.id !== sourceListing.id
-  );
+  const acquirerListing = listings.find(listing => listing.symbol.toUpperCase() === acquirerSymbol);
   if (acquirerListing && isCashListing(acquirerListing)) {
     throw new CorporateActionError(`${acquirerSymbol} is a cash listing; a stock deal must convert into shares`);
+  }
+  if (hasShorts && acquirerListing && tracksInstrument(acquirerListing, sourceListing)) {
+    throw new CorporateActionError(`${from} and ${acquirerSymbol} already track the same listing`);
   }
   const effectiveAt = input.effectiveAt ?? nowSeconds(input.now);
   // A punctuation fix is the same company, so its split history still belongs to these shares.
   // A real successor has its own history and must not replay splits from before the deal.
-  const sameInstrument = tickerKey(from) === tickerKey(acquirerSymbol) && input.ratio === 1;
+  const oldTicker = hasShorts && sourceListing.priceSource === "yahoo" ? sourceListing.sourceId : from;
+  const sameInstrument = tickerKey(oldTicker) === tickerKey(acquirerSymbol) && input.ratio === 1;
   const splitsAfter = sameInstrument ? null : effectiveAt;
-  const adjustedHoldings = matches.map((holding) => {
-    const adjusted = applyRatio(holding.quantity, holding.startPrice, input.ratio);
-    return { holding, ...adjusted };
-  });
-
-  if (!acquirerListing) {
-    const name = input.acquirerName?.trim() || sourceListing.name;
-    const quoteCurrency = input.quoteCurrency?.trim().toUpperCase() || sourceListing.quoteCurrency;
-    return {
-      summary: `Convert ${from} into ${acquirerSymbol} at ${input.ratio} share(s) per share`,
-      assetPatches: [{
-        assetId: sourceListing.id,
-        symbol: acquirerSymbol,
-        name,
-        type: sourceListing.type === "cash" ? "equity" : sourceListing.type,
-        priceSource: "yahoo",
-        sourceId: acquirerSymbol,
-        quoteCurrency,
-      }],
-      positionPatches: adjustedHoldings.map(({ holding, quantity, startPrice }) =>
-        unchangedPatch(holding, quantity, startPrice, { splitsAfter, effectiveAt })
-      ),
-    };
-  }
+  const { id: targetId, ...target } = acquirerListing ?? {
+    id: sourceListing.id,
+    symbol: acquirerSymbol,
+    name: input.acquirerName?.trim() || sourceListing.name,
+    type: sourceListing.type === "cash" ? "equity" : sourceListing.type,
+    priceSource: "yahoo",
+    sourceId: acquirerSymbol,
+    quoteCurrency: input.quoteCurrency?.trim().toUpperCase() || sourceListing.quoteCurrency,
+  };
 
   // positions_player_asset_unique allows one position per listing, so a player
   // who already holds the acquirer gets a successor row quoted off the same
   // ticker. Each pick keeps its own allocation, MVP flag and cost basis.
-  const successor = successorSymbol(acquirerSymbol, from);
-  const successorListing = listings.find((listing) => listing.symbol.toUpperCase() === successor);
+  const slot = (playerId: number, symbol: string) => `${playerId}:${symbol.toUpperCase()}`;
+  const occupied = new Set(holdings.map(holding => slot(holding.playerId, holding.assetId === targetId ? acquirerSymbol : holding.symbol)));
+  const bySymbol = new Map(listings.map(listing => [listing.symbol.toUpperCase(), listing]));
+  const successors = new Set<string>();
   let separate = 0;
-  const positionPatches = adjustedHoldings.map(({ holding, quantity, startPrice }) => {
+  if (hasShorts) matches.sort((left, right) => Number(right.assetId === sourceListing.id) - Number(left.assetId === sourceListing.id)
+    || left.assetId - right.assetId);
+  const positionPatches = matches.map(holding => {
+    const { quantity, startPrice } = applyRatio(holding.quantity, holding.startPrice, input.ratio);
+    if (holding.assetId === targetId) return unchangedPatch(holding, quantity, startPrice, { splitsAfter, effectiveAt });
     const base = { previousAssetId: holding.assetId, splitsAfter, effectiveAt };
-    const holdsAcquirer = holdings.some((other) =>
-      other.playerId === holding.playerId
-      && other.positionId !== holding.positionId
-      && other.assetId === acquirerListing.id
-    );
-    if (!holdsAcquirer) return unchangedPatch(holding, quantity, startPrice, { ...base, assetId: acquirerListing.id });
-    if (successorListing && holdings.some((other) => other.playerId === holding.playerId && other.assetId === successorListing.id)) {
-      throw new CorporateActionError(`${holding.playerName} already holds ${successor}`);
+    const canonical = slot(holding.playerId, acquirerSymbol);
+    if (!occupied.has(canonical)) {
+      occupied.add(canonical);
+      return unchangedPatch(holding, quantity, startPrice, { ...base, assetId: targetId });
     }
+    const first = successorSymbol(acquirerSymbol, holding.symbol);
+    let successor = first;
+    const unavailable = (symbol: string) => {
+      const listing = bySymbol.get(symbol);
+      return occupied.has(slot(holding.playerId, symbol)) || (hasShorts && listing && !tracksInstrument(listing, target));
+    };
+    for (let suffix = 2; unavailable(successor); suffix++) {
+      if (!hasShorts) throw new CorporateActionError(`${holding.playerName} already holds ${successor}`);
+      successor = `${first}~${suffix}`;
+    }
+    const successorListing = bySymbol.get(successor);
+    occupied.add(slot(holding.playerId, successor));
+    successors.add(successor);
     separate++;
     return unchangedPatch(holding, quantity, startPrice, successorListing
       ? { ...base, assetId: successorListing.id }
-      : {
-          ...base,
-          successorAsset: {
-            symbol: successor,
-            name: acquirerListing.name,
-            type: acquirerListing.type,
-            priceSource: acquirerListing.priceSource,
-            sourceId: acquirerListing.sourceId,
-            quoteCurrency: acquirerListing.quoteCurrency,
-          },
-        });
+      : { ...base, successorAsset: { ...target, symbol: successor } });
   });
 
   return {
-    summary: `Convert ${from} into existing ${acquirerSymbol} at ${input.ratio} share(s) per share`
-      + (separate > 0 ? `; ${separate} pick(s) whose player already held ${acquirerSymbol} moved to ${successor}` : ""),
-    assetPatches: [],
+    summary: `Convert ${from} into ${acquirerListing ? "existing " : ""}${acquirerSymbol} at ${input.ratio} share(s) per share`
+      + (separate > 0 ? `; ${separate} pick(s) whose player already held ${acquirerSymbol} moved to ${[...successors].join(", ")}` : ""),
+    assetPatches: acquirerListing ? [] : [{ assetId: targetId, ...target }],
     positionPatches,
   };
 }

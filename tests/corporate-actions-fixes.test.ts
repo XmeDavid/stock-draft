@@ -117,6 +117,32 @@ describe("fix 2: merger-map splits have a stable id and apply once", () => {
 });
 
 describe("fix 3: successor rows", () => {
+  it.each([true, false])("converts a short that only holds a sibling of the mapped ticker (canonical listing: %s)", canonical => {
+    const sibling = holding({ side: "short", assetId: 12, symbol: "BLUE~AMBER", sourceId: "BLUE" });
+    const listings = [listing({ ...sibling, id: 12 })];
+    if (canonical) listings.push(listing({ symbol: "BLUE", sourceId: "BLUE" }));
+    const plan = planFromMapping([sibling], listings, { from: "BLUE", kind: "stock", acquirer: "PURPLE", ratio: 2 }, now);
+    expect(plan.positionPatches).toMatchObject([{ positionId: 1, quantity: 20, startPrice: 50 }]);
+  });
+
+  it("does not move a live short onto a previously cash-settled successor", () => {
+    const acquirer = listing({ id: 9, symbol: "BUYER", sourceId: "BUYER" });
+    const settled = listing({ id: 12, symbol: "BUYER~ACME", type: "cash", priceSource: "none", sourceId: "" });
+    const plan = planStockConversion([holding({ side: "short" }), holding({ ...acquirer, positionId: 2, assetId: 9 })],
+      [listing(), acquirer, settled], { symbol: "ACME", acquirerSymbol: "BUYER", ratio: 1, now });
+    expect(plan.assetPatches).toEqual([]);
+    expect(plan.positionPatches).toMatchObject([{ positionId: 1, previousAssetId: 5,
+      successorAsset: { sourceId: "BUYER", priceSource: "yahoo", symbol: expect.not.stringMatching(/^BUYER~ACME$/) } }]);
+  });
+
+  it.each([{ kind: "rename", to: "REUSED" }, { kind: "stock", acquirer: "REUSED", ratio: 2 }] as const)(
+    "refuses a mapped $kind of a cash-settled short", mapping => {
+      const cash = { symbol: "PURPLE", type: "cash", priceSource: "none", sourceId: "" };
+      expect(() => planFromMapping([holding({ ...cash, side: "short", quantity: 1400 })], [listing(cash)],
+        { ...mapping, from: "PURPLE" }, now)).toThrow(/cash/i);
+    },
+  );
+
   it("refuses a second conversion into a successor row the player already holds", () => {
     expect(() => planStockConversion(
       [

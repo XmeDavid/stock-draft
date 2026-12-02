@@ -6,7 +6,10 @@ import { clearQuoteCaches } from "@/lib/quoteCache";
 // One shared book. `getPrices` can simulate another request splitting ACME 2-for-1 while its quotes are in flight.
 const state = vi.hoisted(() => ({ quantity: 10, revision: 0, price: 100, splitDuringFetch: false, fetches: 0 }));
 
-vi.mock("@/lib/raceClock", () => ({ advanceRaceClock: async () => undefined }));
+vi.mock("@/lib/raceClock", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/raceClock")>(),
+  advanceRaceClock: async () => undefined,
+}));
 vi.mock("@/lib/race", () => ({
   getRace: async () => ({
     name: "Race",

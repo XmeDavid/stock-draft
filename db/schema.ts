@@ -26,6 +26,12 @@ export const races = pgTable("races", {
   draftOrder: jsonb("draft_order").$type<number[]>().notNull().default([]),
   currentPickIndex: integer("current_pick_index").notNull().default(0),
   scheduledStartAt: timestamp("scheduled_start_at", { withTimezone: true, mode: "date" }),
+  /** Per-player draft time bank in seconds. 0 disables the draft clock. */
+  draftBankSeconds: integer("draft_bank_seconds").notNull().default(600),
+  /** Cap on a single overtime turn, in seconds. */
+  overtimeShotSeconds: integer("overtime_shot_seconds").notNull().default(90),
+  /** Draft clock state (see src/lib/draftClock.ts); null outside a timed draft. */
+  draftClock: jsonb("draft_clock").$type<unknown>(),
 });
 
 export const players = pgTable("players", {
@@ -56,6 +62,8 @@ export const positions = pgTable("positions", {
   startPrice: doublePrecision("start_price"),
   pickIndex: integer("pick_index"),
   isMvp: boolean("is_mvp").notNull().default(false),
+  /** "long" for drafted picks and cash; "short" for the secret short on another player's pick. */
+  side: text("side").notNull().default("long"),
 }, (table) => [uniqueIndex("positions_player_asset_unique").on(table.playerId, table.assetId)]);
 
 export const snapshots = pgTable("snapshots", {

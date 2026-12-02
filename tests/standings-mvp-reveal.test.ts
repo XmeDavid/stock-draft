@@ -6,7 +6,10 @@ import { SESSION_COOKIE, signSession } from "@/lib/session";
 
 const mocks = vi.hoisted(() => ({ graceLockedMvp: false }));
 
-vi.mock("@/lib/raceClock", () => ({ advanceRaceClock: async () => undefined }));
+vi.mock("@/lib/raceClock", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/raceClock")>(),
+  advanceRaceClock: async () => undefined,
+}));
 vi.mock("@/lib/race", () => ({
   getRace: async () => ({
     name: "Race",

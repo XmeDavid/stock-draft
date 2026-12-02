@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { races } from "@db/schema";
 import { getDb } from "@/lib/db";
 import { getRace } from "@/lib/race";
+
+const editableStatuses = ["registration", "drafting", "drafted", "running"];
 
 export async function GET() {
   const race = await getRace();
@@ -20,16 +22,11 @@ export async function GET() {
 
 export async function PUT(req: Request) {
   try {
-    const current = await getRace();
-    const { inviteCode, name, currency, endAt, picksPerPlayer, draftBankSeconds, overtimeShotSeconds } = await req.json() as {
-      inviteCode?: unknown;
-      name?: unknown;
-      currency?: unknown;
-      endAt?: unknown;
-      picksPerPlayer?: unknown;
-      draftBankSeconds?: unknown;
-      overtimeShotSeconds?: unknown;
-    };
+    const body: unknown = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Expected a settings object" }, { status: 400 });
+    }
+    const { inviteCode, name, currency, endAt, picksPerPlayer, draftBankSeconds, overtimeShotSeconds } = body as Record<string, unknown>;
     const data: {
       inviteCode?: string;
       name?: string;
@@ -43,13 +40,15 @@ export async function PUT(req: Request) {
 
     const registrationOnly = [inviteCode, name, currency, picksPerPlayer, draftBankSeconds, overtimeShotSeconds]
       .some(value => value !== undefined);
+    if (!registrationOnly && endAt === undefined) return NextResponse.json({ error: "No recognized settings" }, { status: 400 });
+    const current = await getRace();
     if (current.status !== "registration" && registrationOnly) {
       return NextResponse.json(
         { error: "Registration settings lock when the draft starts" },
         { status: 409 }
       );
     }
-    if (!["registration", "drafting", "drafted", "running"].includes(current.status)) {
+    if (!editableStatuses.includes(current.status)) {
       return NextResponse.json({ error: `Race settings are locked (status: ${current.status})` }, { status: 409 });
     }
 
@@ -101,7 +100,7 @@ export async function PUT(req: Request) {
     }
 
     const [race] = await getDb().update(races).set(data).where(and(eq(races.id, 1),
-      registrationOnly ? eq(races.status, "registration") : undefined)).returning();
+      registrationOnly ? eq(races.status, "registration") : inArray(races.status, editableStatuses))).returning();
     if (!race) return NextResponse.json({ error: "Race settings are no longer editable" }, { status: 409 });
     return NextResponse.json({
       name: race.name,

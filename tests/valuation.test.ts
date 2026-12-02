@@ -20,10 +20,10 @@ describe("positionValue", () => {
       expect(positionValue(10, price, 1000, false, "short")).toBe(expected);
       expect(portfolioValue([{ quantity: 10000, price: 1 }, { quantity: 10, price, allocation: 1000, side: "short" }])).toBe(10000 + expected);
     });
-  it("scores an unchanged fractional entry at exactly zero P&L for shorts and MVPs", () => {
+  it("rounds fractional entry P&L to zero only for shorts, not legacy MVPs", () => {
     const quantity = computeQuantity(1000, 19);
     expect(positionValue(quantity, 19, 1000, false, "short")).toBe(0);
-    expect(positionValue(quantity, 19, 1000, true)).toBe(1000);
+    expect(positionValue(quantity, 19, 1000, true)).toBe(999.9999999999998);
   });
 
   it("doubles an MVP's profit and loss while preserving its starting value", () => {

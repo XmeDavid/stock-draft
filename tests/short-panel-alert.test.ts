@@ -11,7 +11,7 @@ it.each(["player lock", "admin lock", "phase change"])("removes a rejected short
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("confirm", () => true);
   const draft: DraftState = {
-    raceName: "Test", status: "drafted", yourPlayerId: 1, yourTurn: false,
+    snapshotAt: 0, raceName: "Test", status: "drafted", yourPlayerId: 1, yourTurn: false,
     roster: [1, 2].map((id) => ({ id, name: `Player ${id}`, username: `P${id}`, strategy: "", color: "" })),
     picks: [{ playerId: 2, pickIndex: 1, symbol: "RIVAL", name: "Rival", type: "equity", isMvp: false, logoUrl: "" }],
     order: [], clock: null, currentPickIndex: 2, currentPlayerId: null, picksPerPlayer: 1, perPickAmount: 1000, currency: "USD",

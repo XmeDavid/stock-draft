@@ -115,10 +115,10 @@ export async function makePick(
       const { name, type, currency: quoteCurrency } = resolved;
       const [asset] = await tx.insert(assets).values({ symbol, name, type, priceSource: "yahoo", sourceId: symbol, quoteCurrency })
         .onConflictDoUpdate({ target: assets.symbol, set: { name, type, quoteCurrency } }).returning({ id: assets.id });
-      const draftClock = applyPick(clock, { ...receipt, now: Date.now() });
       const pickIndex = race.currentPickIndex;
       const playerId = receipt.playerId;
       await tx.insert(positions).values({ playerId, assetId: asset.id, allocation: race.perPickAmount, pickIndex });
+      const draftClock = applyPick(clock, { ...receipt, now: Date.now() });
       const done = draftClock.phase === "done";
       await tx.update(races).set({ currentPickIndex: pickIndex + 1, draftClock, status: done ? "drafted" : "drafting" })
         .where(eq(races.id, 1));
@@ -136,15 +136,16 @@ export async function makePick(
   }
 }
 
-export async function advanceDraft(): Promise<{ race: Race; now: number }> {
+export async function advanceDraft(): Promise<{ race: Race; now: number; snapshotAt: number }> {
   return getDb().transaction(async tx => {
     await tx.insert(races).values({ id: 1 }).onConflictDoNothing();
     const locked = await lockRace(tx);
     const now = Date.now();
-    if (locked.status !== "drafting") return { race: locked, now };
+    const snapshotAt = performance.timeOrigin + performance.now();
+    if (locked.status !== "drafting") return { race: locked, now, snapshotAt };
     const draftClock = advanceClock(pickingClock(locked, now), now);
     if (draftClock !== locked.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));
-    return { race: { ...locked, draftClock }, now };
+    return { race: { ...locked, draftClock }, now, snapshotAt };
   });
 }
 

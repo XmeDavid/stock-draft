@@ -18,6 +18,7 @@ export type DraftPick = {
 };
 
 export type DraftState = {
+  snapshotAt: number;
   raceName: string;
   currency: string;
   status: string;
@@ -50,8 +51,9 @@ export type DraftState = {
 };
 
 function sameTurn(previous: DraftState | null, next: DraftState) {
-  return previous?.status === next.status && previous.clock?.turnSeq === next.clock?.turnSeq &&
-    previous.clock?.paused === next.clock?.paused;
+  return previous?.status === next.status && previous.yourPlayerId === next.yourPlayerId &&
+    previous.clock?.turnSeq === next.clock?.turnSeq && previous.clock?.paused === next.clock?.paused &&
+    previous.clock?.turnStartedAt === next.clock?.turnStartedAt;
 }
 
 export function receiveDraft(draft: DraftState, previous: DraftState | null = null, receivedAt = performance.now()): DraftState {
@@ -64,21 +66,30 @@ export function receiveDraft(draft: DraftState, previous: DraftState | null = nu
 export function useDraftFeed() {
   const [draft, setDraft] = useState<DraftState | null>(null);
   const [pickError, setPickError] = useState("");
-  const feed = useRef({ issued: 0, applied: 0, generation: 0, previous: null as DraftState | null });
+  const feed = useRef({
+    issued: 0, newestViewerRequest: 0, viewerRequestFloor: 0, revision: 0, generation: 0, previous: null as DraftState | null,
+  });
   const poll = useCallback(async (fetchDraft: () => Promise<DraftState>) => {
-    const request = ++feed.current.issued;
+    const state = feed.current;
+    const request = ++state.issued;
     const incoming = await fetchDraft();
-    if (request < feed.current.applied) return null;
-    const previous = feed.current.previous;
+    if (request < state.viewerRequestFloor) return null;
+    const changedViewer = state.previous !== null && state.previous.yourPlayerId !== incoming.yourPlayerId;
+    if (changedViewer) {
+      if (request < state.newestViewerRequest) return null;
+      state.viewerRequestFloor = state.newestViewerRequest + 1;
+    }
+    state.newestViewerRequest = Math.max(state.newestViewerRequest, request);
+    const previous = changedViewer ? null : state.previous;
+    if (previous && incoming.snapshotAt <= previous.snapshotAt) return null;
     const next = receiveDraft(incoming, previous);
     if (!sameTurn(previous, next)) {
-      feed.current.generation++;
+      state.generation++;
       setPickError("");
     }
-    feed.current.applied = request;
-    feed.current.previous = next;
+    state.previous = next;
     setDraft(next);
-    return { previous, next, request };
+    return { previous, next, revision: ++state.revision };
   }, []);
   const beginPick = useCallback(() => {
     const generation = feed.current.generation;

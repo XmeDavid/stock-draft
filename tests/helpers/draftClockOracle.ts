@@ -183,7 +183,7 @@ export class DraftTimeline {
         const budget = this.budget(this.turn);
         if (budget !== null && this.elapsedAt(this.turn, receivedAt) > budget) return "expired";
         if (action.type === "reserve") {
-          if (this.pending) return "pick_pending";
+          if (this.holdsTurn(action.at)) return "pick_pending";
           this.pending = { seq: this.turn.seq, playerId: action.playerId, receivedAt, expiresAt: action.at + action.holdMs };
         } else {
           this.record({ type: "pick", receivedAt }, action.at);

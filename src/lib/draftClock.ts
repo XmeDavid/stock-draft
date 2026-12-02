@@ -158,7 +158,7 @@ function eligibleTime(clock: DraftClock, { playerId, seq, receivedAt }: PickRece
 export function reservePick(clock: DraftClock, input: PickReceipt & { holdMs: number }): DraftClock {
   eligibleTime(clock, input);
   const { seq, playerId, receivedAt, now, holdMs } = input;
-  if (clock.pending?.seq === seq) throw new ClockError("pick_pending");
+  if (clock.pending?.seq === seq && now < clock.pending.expiresAt) throw new ClockError("pick_pending");
   return { ...clock, pending: { seq, playerId, receivedAt, expiresAt: now + holdMs } };
 }
 

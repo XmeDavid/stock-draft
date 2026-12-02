@@ -67,8 +67,8 @@ export default function Home() {
     }
     if (next.status === "running" || next.status === "finished") {
       const result = await getJson<Standings>(refreshPrices ? "/api/standings?refresh=1" : "/api/standings");
-      if (accepted.request > appliedStandings.current) {
-        appliedStandings.current = accepted.request;
+      if (accepted.revision > appliedStandings.current) {
+        appliedStandings.current = accepted.revision;
         setStandings(result);
       }
     }

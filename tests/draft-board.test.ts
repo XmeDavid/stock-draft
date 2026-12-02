@@ -1,18 +1,37 @@
-import { createElement } from "react";
+// @vitest-environment jsdom
+import { act, createElement, createRef, useImperativeHandle } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import DraftBoard, { receiveDraft, type DraftState } from "@/components/DraftBoard";
-import { clockView, createClock, pauseClock, reservePick, resumeClock } from "@/lib/draftClock";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import DraftBoard, { receiveDraft, useDraftFeed, type DraftState } from "@/components/DraftBoard";
+import { applyPick, clockView, createClock, pauseClock, reservePick, resumeClock } from "@/lib/draftClock";
 
 const clock = createClock({ order: [1, 2], picksPerPlayer: 1, now: 0, config: { bankMs: 2000, graceMs: 1000, overtimeShotMs: 1000 } });
 const draft: DraftState = {
-  raceName: "Draft", currency: "USD", status: "drafting", order: clock.order,
+  snapshotAt: 0, raceName: "Draft", currency: "USD", status: "drafting", order: clock.order,
   roster: clock.order.map(id => ({ id, name: `Seat ${id}`, username: `seat${id}`, strategy: "", color: "#123456" })),
   clock: clockView(clock, 0), currentPickIndex: 0, currentPlayerId: 1, yourPlayerId: 1, yourTurn: true,
   picksPerPlayer: 1, perPickAmount: 1000, scheduledStartAt: null, endAt: null, daysRemaining: null,
   matchupWeek: null, mvpLockedCount: 0, mvpPlayerIds: [], mvpRevealed: false, yourMvpSymbol: null, picks: [],
   shortLockedCount: 0, shortPlayerIds: [], yourShortSymbol: null, shorts: [],
 };
+
+afterEach(() => vi.unstubAllGlobals());
+
+async function withFeed(run: (read: () => ReturnType<typeof useDraftFeed>) => Promise<void>) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const ref = createRef<ReturnType<typeof useDraftFeed>>();
+  function Probe() {
+    const feed = useDraftFeed();
+    useImperativeHandle(ref, () => feed);
+    return null;
+  }
+  try {
+    await act(() => root.render(createElement(Probe)));
+    await run(() => ref.current!);
+  } finally { await act(() => root.unmount()); }
+}
 
 describe("draft board clock", () => {
   it("keeps the lower local deadline across delayed polls, but resets after a pause", () => {
@@ -24,6 +43,15 @@ describe("draft board clock", () => {
     expect(paused.localDeadline).toBeUndefined();
     const resumed = receiveDraft({ ...draft, clock: clockView(resumeClock(pausedClock, 2500), 2500) }, paused, 2600);
     expect(resumed.localDeadline).toBe(3400);
+  });
+
+  it("keeps the picker available when the tab misses a pause and resume", () => {
+    const tenSeconds = createClock({ order: [1, 2], picksPerPlayer: 1, now: 0, config: { bankMs: 10_000, overtimeShotMs: 1000 } });
+    const first = receiveDraft({ ...draft, clock: clockView(tenSeconds, 0) }, null, 0);
+    const resumed = resumeClock(pauseClock(tenSeconds, 1000), 6000);
+    const next = receiveDraft({ ...draft, clock: clockView(resumed, 10_000) }, first, 10_000);
+    expect(next.localDeadline! - next.clockReceivedAt!).toBe(5000);
+    expect(renderToStaticMarkup(createElement(DraftBoard, { draft: next, onPick: () => {} }))).not.toContain("<fieldset disabled");
   });
 
   it("disables the picker at local zero and distinguishes a pending lookup", () => {
@@ -38,5 +66,65 @@ describe("draft board clock", () => {
     expect(pending).toContain("Checking ticker…");
     expect(pending).toContain("<fieldset disabled");
     expect(pending).not.toContain("Time&#x27;s up");
+  });
+});
+
+describe("draft feed ordering", () => {
+  const successor = applyPick(clock, { ...clock.turn!, receivedAt: 900, now: 1000 });
+  function snapshot(at: number, state = clock, yourPlayerId: number | null = 1) {
+    return { ...draft, snapshotAt: at, clock: clockView(state, Math.floor(at)), currentPlayerId: state.turn?.playerId ?? null,
+      currentPickIndex: Object.values(state.picksMade).reduce((total, count) => total + count, 0), yourPlayerId };
+  }
+
+  it.each([true, false])("orders overlapping polls by the locked snapshot, not issuance or arrival (new turn arrives first: %s)", async newestFirst => {
+    await withFeed(async read => {
+      const first = Promise.withResolvers<DraftState>();
+      const second = Promise.withResolvers<DraftState>();
+      const polls = [read().poll(() => first.promise), read().poll(() => second.promise)];
+      const showNew = () => act(async () => { first.resolve(snapshot(1200, successor)); await polls[0]; });
+      const showOld = () => act(async () => { second.resolve(snapshot(850)); await polls[1]; });
+      if (newestFirst) { await showNew(); await showOld(); } else { await showOld(); await showNew(); }
+      expect(read().draft?.clock?.turnSeq).toBe(2);
+      expect(read().draft?.currentPlayerId).toBe(2);
+    });
+  });
+
+  it("orders same-millisecond pause snapshots and accepts a later reset to registration", async () => {
+    await withFeed(async read => {
+      const paused = snapshot(100.8, pauseClock(clock, 100));
+      await act(async () => { await read().poll(async () => paused); });
+      await act(async () => { await read().poll(async () => snapshot(100.1)); });
+      expect(read().draft?.clock?.paused).toBe(true);
+      const reset = { ...draft, snapshotAt: 101, clock: null, status: "registration" };
+      await act(async () => { await read().poll(async () => reset); });
+      await act(async () => { await read().poll(async () => paused); });
+      expect(read().draft?.status).toBe("registration");
+    });
+  });
+
+  it("resets on an account change without restoring the previous viewer or their late pick error", async () => {
+    await withFeed(async read => {
+      await act(async () => { await read().poll(async () => snapshot(101)); });
+      const oldPoll = Promise.withResolvers<DraftState>();
+      const inFlight = read().poll(() => oldPoll.promise);
+      let report!: (message: string) => void;
+      await act(() => { report = read().beginPick(); report("old account"); });
+      await act(async () => { await read().poll(async () => snapshot(100, clock, null)); });
+      await act(async () => { oldPoll.resolve(snapshot(102)); await inFlight; report("late error"); });
+      expect(read().draft?.yourPlayerId).toBeNull();
+      expect(read().pickError).toBe("");
+    });
+  });
+
+  it("accepts the fresher of two requests both sent by the new viewer", async () => {
+    await withFeed(async read => {
+      await act(async () => { await read().poll(async () => snapshot(101)); });
+      const delayed = Promise.withResolvers<DraftState>();
+      const inFlight = read().poll(() => delayed.promise);
+      await act(async () => { await read().poll(async () => snapshot(102, clock, null)); });
+      await act(async () => { delayed.resolve(snapshot(1200, successor, null)); await inFlight; });
+      expect(read().draft?.clock?.turnSeq).toBe(2);
+      expect(read().draft?.yourPlayerId).toBeNull();
+    });
   });
 });

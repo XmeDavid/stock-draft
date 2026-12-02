@@ -153,16 +153,16 @@ export class DraftTimeline {
 
   act(action: Action): Rejection | null {
     switch (action.type) {
-      case "advance": {
+      case "advance":
+      case "pause": {
+        // Amendment 2: a pause first settles every timeout already due at its instant.
         for (let end = this.deadline(); end !== null && end + this.draft.config.graceMs <= action.at; end = this.deadline()) {
           if (this.holdsTurn(action.at)) break;
           this.record({ type: "timeout" }, action.at);
         }
+        if (action.type === "pause" && this.turn && this.pausedAt === null) this.pausedAt = action.at;
         break;
       }
-      case "pause":
-        if (this.turn && this.pausedAt === null) this.pausedAt = action.at;
-        break;
       case "resume":
         if (this.turn && this.pausedAt !== null) {
           this.turn = { ...this.turn, pauses: [...this.turn.pauses, { from: this.pausedAt, to: action.at }] };

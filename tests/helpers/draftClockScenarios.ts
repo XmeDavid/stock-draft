@@ -150,8 +150,8 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "a later pause cannot rescue a late receipt or move its budget boundary",
-    draft: draft([12], 1, 5, 4, 2),
-    actions: [pause(8), resume(100), pick(12, 100, { receivedAt: 6 }), reserve(12, 101, 10, { receivedAt: 5 }),
+    draft: draft([12], 1, 5, 4, 3),
+    actions: [pause(7), resume(100), pick(12, 100, { receivedAt: 6 }), reserve(12, 101, 10, { receivedAt: 5 }),
       pick(12, 102, { receivedAt: 5 })],
     rejected: [[2, "expired"]], picks: [[12, 5]], banks: [0], overtime: [0], drops: [null],
   },
@@ -160,5 +160,12 @@ export const scenarios: Scenario[] = [
     draft: draft([19, 8], 2, 5, 5, 0),
     actions: [pick(19, 5), poll(50), pick(19, 51), pick(8, 52), pick(8, 53)],
     picks: [[19, 5], [19, 51], [8, 52], [8, 53]], banks: [0, 0], overtime: [1, 2], drops: [2, 1],
+  },
+  {
+    name: "a pause after deadline plus grace settles the timeout and issues the next turn paused",
+    draft: draft([12, 7], 1, 5, 4, 2),
+    actions: [pause(8), pick(12, 9, { receivedAt: 8 }), pick(7, 10, { receivedAt: 9 }), resume(20), pick(7, 21),
+      pick(12, 22)],
+    rejected: [[1, "not_your_turn"], [2, "paused"]], picks: [[7, 21], [12, 22]], banks: [0, 4], overtime: [1, 0], drops: [1, null],
   },
 ];

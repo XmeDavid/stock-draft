@@ -88,15 +88,18 @@ function issueTurn(clock: DraftClock, slot: number, now: number): DraftClock {
     turn: { playerId, seq, issuedAt: now, startedAt: now, pauses: [] } };
 }
 
-export function createClock({ order, picksPerPlayer, config, now }: {
-  order: number[]; picksPerPlayer: number; config: ClockConfig; now: number;
+export const DEFAULT_GRACE_MS = 1000;
+
+export function createClock({ order, picksPerPlayer, config: input, now }: {
+  order: number[]; picksPerPlayer: number; config: Omit<ClockConfig, "graceMs"> & { graceMs?: number }; now: number;
 }): DraftClock {
+  const config: ClockConfig = { ...input, graceMs: input.graceMs ?? DEFAULT_GRACE_MS };
   if (!(config.overtimeShotMs > 0) || config.graceMs < 0 || (config.bankMs !== null && config.bankMs < 0)) {
     throw new RangeError("Invalid draft clock duration");
   }
   const amounts = (amount: number) => Object.fromEntries(order.map(id => [id, amount]));
   return issueTurn({
-    version: 1, config: { ...config }, order: [...order], picksPerPlayer,
+    version: 1, config, order: [...order], picksPerPlayer,
     picksMade: amounts(0), bankMs: amounts(config.bankMs ?? 0), overtimeMs: amounts(0), dropNumber: {},
     phase: "main", slot: 0, turn: null, seq: 0, pausedAt: null, pending: null,
   }, 0, now);
@@ -115,13 +118,19 @@ function elapsed(clock: DraftClock, now: number): number {
   return Math.max(0, until - clock.turn.issuedAt - paused);
 }
 
+/** Applies every timeout due by `now`, in order. A successor issued at `now` can itself be due (zero bank, zero grace). */
 export function advanceClock(clock: DraftClock, now: number): DraftClock {
-  if (clock.pending && clock.pending.seq === clock.turn?.seq && now < clock.pending.expiresAt) return clock;
-  const deadline = turnDeadline(clock);
-  if (!clock.turn || deadline === null || now < deadline + clock.config.graceMs) {
-    return clock.pending ? releasePick(clock, clock.pending.seq) : clock;
+  for (;;) {
+    if (clock.pending && clock.pending.seq === clock.turn?.seq && now < clock.pending.expiresAt) return clock;
+    const deadline = turnDeadline(clock);
+    if (!clock.turn || deadline === null || now < deadline + clock.config.graceMs) {
+      return clock.pending ? releasePick(clock, clock.pending.seq) : clock;
+    }
+    clock = timeOut(clock, clock.turn.playerId, now);
   }
-  const { playerId } = clock.turn;
+}
+
+function timeOut(clock: DraftClock, playerId: number, now: number): DraftClock {
   if (clock.phase === "main") {
     return issueTurn({ ...clock, bankMs: { ...clock.bankMs, [playerId]: 0 },
       dropNumber: { ...clock.dropNumber, [playerId]: Object.keys(clock.dropNumber).length + 1 },
@@ -171,7 +180,9 @@ export function applyPick(clock: DraftClock, input: PickReceipt): DraftClock {
 
 export function pauseClock(clock: DraftClock, now: number): DraftClock {
   if (!clock.turn || clock.pausedAt !== null) return clock;
-  return { ...advanceClock(clock, now), pausedAt: now };
+  // Settle timeouts already due at `now` first, so a pause never revives an overdue turn.
+  const settled = advanceClock(clock, now);
+  return settled.turn ? { ...settled, pausedAt: now } : settled;
 }
 
 export function resumeClock(clock: DraftClock, now: number): DraftClock {

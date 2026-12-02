@@ -131,4 +131,43 @@ describe("independent draft timeline", () => {
     assert.equal(model.pickLog().length, input.order.length * input.picksPerPlayer);
     for (const account of model.accounts) assert.equal(account.picksMade, input.picksPerPlayer);
   });
+
+  it("reaches each clock edge in multiple distinct generated drafts", () => {
+    const counts = new Map<string, number>();
+    for (const seed of draftSeeds.slice(0, 100)) {
+      const { input, clockInput, actions } = scriptedDraft(seed);
+      const model = new DraftTimeline(input);
+      const seen = new Set<string>();
+      const { bankMs, graceMs } = input.config;
+      if (input.order.length <= 2) seen.add(`seats ${input.order.length}`);
+      if (bankMs === null || bankMs === 0) seen.add(`bank ${bankMs}`);
+      if (!("graceMs" in clockInput.config)) seen.add("default grace");
+      if (graceMs === 0) seen.add("zero grace");
+      if (graceMs > 0 && graceMs < 10) seen.add("small grace");
+      for (const action of actions) {
+        const deadline = model.deadline();
+        if (deadline !== null && (action.type === "advance" || action.type === "pause")) {
+          const offset = action.at - (deadline + graceMs);
+          if (offset === -1 || offset === 0) seen.add(`${action.type} ${offset}`);
+          if (offset >= 1000) seen.add(`${action.type} long after`);
+        }
+        if (action.type === "pause" && model.pending) {
+          seen.add(model.holdsTurn(action.at) ? "pause held" : "pause expired");
+        }
+        const paused = model.pausedAt !== null;
+        const issued = model.issued;
+        const rejection = model.act(action);
+        if (paused && action.type === "pick" && rejection === null) seen.add("commit while paused");
+        if (action.type === "advance" && model.issued - issued > 1) seen.add("chained poll");
+        if (bankMs !== null && bankMs > 0 && model.issued > issued && model.turn?.phase === "main"
+          && model.deadline() === model.turn.issuedAt) seen.add("depleted bank reissued");
+      }
+      for (const edge of seen) counts.set(edge, (counts.get(edge) ?? 0) + 1);
+    }
+    for (const edge of ["seats 1", "seats 2", "bank null", "bank 0", "default grace", "zero grace", "small grace",
+      "advance -1", "advance 0", "advance long after", "pause -1", "pause 0", "pause long after",
+      "pause held", "pause expired", "commit while paused", "chained poll", "depleted bank reissued"]) {
+      expect(counts.get(edge) ?? 0, edge).toBeGreaterThanOrEqual(5);
+    }
+  });
 });

@@ -69,9 +69,9 @@ function checkFrame(clock: Clock, model: DraftTimeline, now: number) {
   assert.equal(JSON.stringify(clock), saved, "reading the deadline or view mutated the persisted clock");
 }
 
-function replay(input: Draft, actions: Action[]) {
+function replay(input: Draft, actions: Action[], clockInput: Parameters<typeof createClock>[0] = input) {
   const model = new DraftTimeline(input);
-  let clock = createClock(structuredClone(input));
+  let clock = createClock(structuredClone(clockInput));
   let previousSeq: number | undefined;
   let lastMainSlot = -1;
   let activeMs = 0;
@@ -201,7 +201,7 @@ describe("draft clock public contract", () => {
   });
 
   it.each(draftSeeds)("matches the event ledger for seed %i", (seed) => {
-    const { input, actions } = scriptedDraft(seed);
-    replay(input, actions);
+    const { input, clockInput, actions } = scriptedDraft(seed);
+    replay(input, actions, clockInput);
   });
 });

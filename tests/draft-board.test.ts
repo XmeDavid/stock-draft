@@ -34,6 +34,42 @@ async function withFeed(run: (read: () => ReturnType<typeof useDraftFeed>) => Pr
 }
 
 describe("draft board clock", () => {
+  it.each([false, true])("locks a search result before its preview or the deadline (admin: %s)", async adminPick => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers();
+    const quote = Promise.withResolvers<Response>();
+    const result = { symbol: "BLUE", name: "Blue Corp", exchange: "NYSE", type: "equity", logoUrl: "/logo.png", alternatives: [] };
+    const fetchAsset = vi.fn((url: string) => url.includes("/search?") ? Promise.resolve(Response.json({ results: [result] })) : quote.promise);
+    vi.stubGlobal("fetch", fetchAsset);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const onPick = vi.fn();
+    try {
+      const state = receiveDraft({ ...draft, yourTurn: !adminPick });
+      await act(() => root.render(createElement(DraftBoard, { draft: state, adminPick, onPick })));
+      const input = container.querySelector("input")!;
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, result.name);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      await act(() => Array.from(container.querySelectorAll("button")).find(button => button.textContent?.includes(result.name))!.click());
+      expect(fetchAsset.mock.calls.flat()).toContain("/api/assets/preview?symbol=BLUE");
+      expect(onPick).not.toHaveBeenCalled();
+      const lock = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Lock BLUE");
+      expect(lock).toBeDefined();
+      await act(() => lock!.click());
+      expect(onPick).toHaveBeenCalledExactlyOnceWith("BLUE", 1, 1);
+      await act(() => vi.advanceTimersByTimeAsync(2100));
+      expect(container.querySelector("fieldset")!.disabled).toBe(true);
+      await act(() => quote.resolve(Response.json({ ...result, price: 123, currency: "USD" })));
+      expect(onPick).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(() => root.unmount());
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the lower local deadline across delayed polls, but resets after a pause", () => {
     const first = receiveDraft(draft, null, 100);
     const delayed = receiveDraft({ ...draft, clock: clockView(clock, 1000) }, first, 1600);

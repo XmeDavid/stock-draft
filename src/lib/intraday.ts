@@ -195,22 +195,26 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
     positions: player.positions.map((position) => {
       const key = String(position.id);
       const quantity = position.quantity ?? 0;
-      const known = lastKnownPriceFor(history, {
+      const effectiveAt = log?.effectiveAtByPosition[key];
+      const settled = position.asset.priceSource === "none" && effectiveAt !== undefined;
+      const markHistory = settled
+        ? history.filter(({ capturedAt }) => capturedAt && capturedAt.getTime() < effectiveAt * 1000)
+        : history;
+      const known = lastKnownPriceFor(markHistory, {
         playerId: player.id,
         positionId: position.id,
         side: position.side,
         assetIds: historicalAssetIds(position.assetId, log?.lineageByPosition[key]),
         quantity,
-        effectiveAt: log?.effectiveAtByPosition[key],
+        effectiveAt,
       });
-      const effectiveAt = log?.effectiveAtByPosition[key];
       return {
         assetKey: sourceKey(position.asset as PriceAsset),
         quantity,
         allocation: position.allocation,
         isMvp: position.isMvp,
         side: position.side,
-        fallbackPrice: position.asset.priceSource === "none" ? 1 : known ?? position.startPrice ?? 0,
+        fallbackPrice: known ?? position.startPrice ?? 0,
         ...(effectiveAt === undefined ? {} : { effectiveAtMs: effectiveAt * 1000 }),
       };
     }),

@@ -167,8 +167,7 @@ async function successorAssetId(
 
 /** Applies the plan and records it in `log`. The caller saves the log. */
 async function writePlan(tx: Executor, plan: CorporatePlan, log: ActionLog): Promise<void> {
-  if (plan.assetPatch) {
-    const patch = plan.assetPatch;
+  for (const patch of plan.assetPatches) {
     await tx.update(assets).set({
       symbol: patch.symbol,
       name: patch.name,

@@ -67,25 +67,26 @@ export function useDraftFeed() {
   const [draft, setDraft] = useState<DraftState | null>(null);
   const [pickError, setPickError] = useState("");
   const feed = useRef({
-    issued: 0, newestRequest: 0, viewerSince: 0, revision: 0, generation: 0, previous: null as DraftState | null,
+    issued: 0, newestViewerRequest: 0, viewerRequestFloor: 0, revision: 0, generation: 0, previous: null as DraftState | null,
   });
   const poll = useCallback(async (fetchDraft: () => Promise<DraftState>) => {
     const state = feed.current;
     const request = ++state.issued;
     const incoming = await fetchDraft();
-    if (request < state.viewerSince) return null;
+    if (request < state.viewerRequestFloor) return null;
     const changedViewer = state.previous !== null && state.previous.yourPlayerId !== incoming.yourPlayerId;
     if (changedViewer) {
-      if (request < state.newestRequest) return null;
-      state.viewerSince = request;
-    } else if (state.previous && incoming.snapshotAt <= state.previous.snapshotAt) return null;
+      if (request < state.newestViewerRequest) return null;
+      state.viewerRequestFloor = state.newestViewerRequest + 1;
+    }
+    state.newestViewerRequest = Math.max(state.newestViewerRequest, request);
     const previous = changedViewer ? null : state.previous;
+    if (previous && incoming.snapshotAt <= previous.snapshotAt) return null;
     const next = receiveDraft(incoming, previous);
     if (!sameTurn(previous, next)) {
       state.generation++;
       setPickError("");
     }
-    state.newestRequest = Math.max(state.newestRequest, request);
     state.previous = next;
     setDraft(next);
     return { previous, next, revision: ++state.revision };

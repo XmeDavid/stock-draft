@@ -48,7 +48,7 @@ it("hands off the full successor bank after a slow position insert", async () =>
   expect(view.players.map(player => [player.bankMs, player.dropNumber])).toEqual([[900, null], [1000, null]]);
 });
 
-it("lets a retry replace an expired lookup without a poll; only the replacement can commit or release", async () => {
+it.each([100, 15_100])("only the replacement can commit or release after a no-poll retry (retry received at %i)", async receivedAt => {
   const { setTime, race, inserts } = openDraft(60_000);
   const firstLookup = Promise.withResolvers<void>();
   const retryLookup = Promise.withResolvers<void>();
@@ -59,13 +59,13 @@ it("lets a retry replace an expired lookup without a poll; only the replacement 
   } });
   await firstLookup.promise;
   setTime(15_100);
-  const retry = makePick(input("NEW"), { resolve: async symbol => {
+  const retry = makePick({ ...input("NEW"), receivedAt }, { resolve: async symbol => {
     retryLookup.resolve(); await finishRetry.promise; return quote(symbol);
   } });
   await Promise.race([retryLookup.promise, retry]);
   finishFirst.resolve();
   await expect(first).rejects.toMatchObject({ code: "stale_turn" });
-  expect(race.draftClock.pending?.receivedAt).toBe(15_100);
+  expect(race.draftClock.pending).toMatchObject({ receivedAt, expiresAt: 30_100 });
   expect(inserts).toHaveLength(0);
   finishRetry.resolve();
   await expect(retry).resolves.toMatchObject({ symbol: "NEW", pickIndex: 0 });

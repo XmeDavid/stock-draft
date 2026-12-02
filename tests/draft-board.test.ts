@@ -115,4 +115,16 @@ describe("draft feed ordering", () => {
       expect(read().pickError).toBe("");
     });
   });
+
+  it("accepts the fresher of two requests both sent by the new viewer", async () => {
+    await withFeed(async read => {
+      await act(async () => { await read().poll(async () => snapshot(101)); });
+      const delayed = Promise.withResolvers<DraftState>();
+      const inFlight = read().poll(() => delayed.promise);
+      await act(async () => { await read().poll(async () => snapshot(102, clock, null)); });
+      await act(async () => { delayed.resolve(snapshot(1200, successor, null)); await inFlight; });
+      expect(read().draft?.clock?.turnSeq).toBe(2);
+      expect(read().draft?.yourPlayerId).toBeNull();
+    });
+  });
 });

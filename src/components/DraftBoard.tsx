@@ -1,5 +1,5 @@
 "use client";
-import { useSyncExternalStore } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import AssetLogo from "@/components/AssetLogo";
 import StockPicker from "@/components/StockPicker";
 import { formatEuropeanDateTime } from "@/lib/dateFormat";
@@ -23,6 +23,7 @@ export type DraftState = {
   roster: DraftPlayer[];
   order: number[];
   clock: ClockView | null;
+  localDeadline?: number;
   clockReceivedAt?: number;
   currentPickIndex: number;
   currentPlayerId: number | null;
@@ -43,8 +44,43 @@ export type DraftState = {
   picks: DraftPick[];
 };
 
-export function receiveDraft(draft: DraftState): DraftState {
-  return draft.clock ? { ...draft, clockReceivedAt: performance.now() } : draft;
+function sameTurn(previous: DraftState | null, next: DraftState) {
+  return previous?.status === next.status && previous.clock?.turnSeq === next.clock?.turnSeq &&
+    previous.clock?.paused === next.clock?.paused;
+}
+
+export function receiveDraft(draft: DraftState, previous: DraftState | null = null, receivedAt = performance.now()): DraftState {
+  if (draft.clock?.deadline == null) return draft;
+  const estimate = receivedAt + Math.max(0, draft.clock.deadline - draft.clock.serverNow);
+  const prior = sameTurn(previous, draft) ? previous?.localDeadline : undefined;
+  return { ...draft, clockReceivedAt: receivedAt, localDeadline: Math.min(estimate, prior ?? Infinity) };
+}
+
+export function useDraftFeed() {
+  const [draft, setDraft] = useState<DraftState | null>(null);
+  const [pickError, setPickError] = useState("");
+  const feed = useRef({ issued: 0, applied: 0, generation: 0, previous: null as DraftState | null });
+  const poll = useCallback(async (fetchDraft: () => Promise<DraftState>) => {
+    const request = ++feed.current.issued;
+    const incoming = await fetchDraft();
+    if (request < feed.current.applied) return null;
+    const previous = feed.current.previous;
+    const next = receiveDraft(incoming, previous);
+    if (!sameTurn(previous, next)) {
+      feed.current.generation++;
+      setPickError("");
+    }
+    feed.current.applied = request;
+    feed.current.previous = next;
+    setDraft(next);
+    return { previous, next, request };
+  }, []);
+  const beginPick = useCallback(() => {
+    const generation = feed.current.generation;
+    setPickError("");
+    return (message: string) => { if (generation === feed.current.generation) setPickError(message); };
+  }, []);
+  return { draft, poll, pickError, beginPick };
 }
 
 let sampledAt = 0;
@@ -63,14 +99,12 @@ function duration(ms: number, used = false) {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function ClockBar({ draft, columns, currentPick }: { draft: DraftState; columns: DraftPlayer[]; currentPick: number }) {
+function ClockBar({ draft, columns, currentPick, remaining }: {
+  draft: DraftState; columns: DraftPlayer[]; currentPick: number; remaining: number | null;
+}) {
   const { clock, currentPlayerId } = draft;
-  const deadline = clock?.deadline ?? null;
-  const timed = deadline !== null;
-  const sampled = useSyncExternalStore(timed ? subscribeTime : noTimer, readTime, initialTime);
-  const elapsed = timed ? Math.max(0, sampled - (draft.clockReceivedAt ?? sampled)) : 0;
-  const turnRemaining = timed ? Math.max(0, deadline - (clock?.serverNow ?? 0)) : null;
-  const remaining = turnRemaining === null ? null : Math.max(0, turnRemaining - elapsed);
+  const turnRemaining = clock?.deadline == null ? null : Math.max(0, clock.deadline - clock.serverNow);
+  const elapsed = turnRemaining === null || remaining === null ? 0 : Math.max(0, turnRemaining - remaining);
   const playerById = new Map(columns.map(player => [player.id, player]));
   const banks = new Map(clock?.players.map(player => [player.playerId, player]));
   const queue = clock?.overtimeQueue ?? [];
@@ -103,6 +137,7 @@ function ClockBar({ draft, columns, currentPick }: { draft: DraftState; columns:
           <p className="text-xs font-bold uppercase tracking-[0.22em] text-indigo-300">{clock?.paused ? "Draft paused" : "On the clock"}</p>
           <p className="mt-1 text-2xl font-black">{playerById.get(currentPlayerId ?? -1)?.name ?? "Draft complete"}</p>
           <p className="mt-1 text-sm text-indigo-200">Pick {currentPick}/{draft.picksPerPlayer} · {draft.perPickAmount.toLocaleString()} {draft.currency}</p>
+          {clock?.pending ? <p role="status">Checking ticker…</p> : remaining === 0 && <p role="status">Time&apos;s up</p>}
         </div>
         <p className="text-3xl font-black tabular-nums sm:text-4xl" role="timer" aria-label="Current turn time remaining">
           {clock?.paused ? "Paused" : remaining === null ? "Untimed" : duration(remaining)}
@@ -137,6 +172,9 @@ export default function DraftBoard({
   adminMvp?: boolean;
 }) {
   const { order, roster, picks, picksPerPlayer, status } = draft;
+  const sampled = useSyncExternalStore(draft.localDeadline === undefined ? noTimer : subscribeTime, readTime, initialTime);
+  const remaining = draft.clock?.deadline == null ? null : Math.max(0, draft.localDeadline === undefined
+    ? draft.clock.deadline - draft.clock.serverNow : draft.localDeadline - Math.max(sampled, draft.clockReceivedAt ?? sampled));
 
   const byId = new Map(roster.map((p) => [p.id, p]));
   const currentPlayer = draft.currentPlayerId === null ? undefined : byId.get(draft.currentPlayerId);
@@ -160,7 +198,7 @@ export default function DraftBoard({
       )}
 
       {status === "drafting" && (
-        <ClockBar draft={draft} columns={columns} currentPick={(byPlayer.get(draft.currentPlayerId ?? -1)?.length ?? 0) + 1} />
+        <ClockBar draft={draft} columns={columns} remaining={remaining} currentPick={(byPlayer.get(draft.currentPlayerId ?? -1)?.length ?? 0) + 1} />
       )}
 
       <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900/80">
@@ -215,12 +253,11 @@ export default function DraftBoard({
       </div>
 
       {canPick && (
-        <StockPicker
-          key={turnSeq}
-          label={adminPick ? `Pick for ${currentPlayer?.name}` : "Your pick — find an asset"}
-          onConfirm={symbol => onPick(symbol, turnSeq)}
-          error={pickError}
-        />
+        <fieldset disabled={draft.clock?.pending || remaining === 0} className="min-w-0 disabled:opacity-60">
+          <StockPicker key={turnSeq}
+            label={adminPick ? `Pick for ${currentPlayer?.name}` : "Your pick — find an asset"}
+            onConfirm={symbol => onPick(symbol, turnSeq)} error={pickError} />
+        </fieldset>
       )}
       {!canPick && pickError && <p className="text-sm text-red-600">{pickError}</p>}
 

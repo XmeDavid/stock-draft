@@ -1,10 +1,10 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import Leaderboard from "@/components/Leaderboard";
 import { PageSkeleton, Placeholder, SeasonSkeleton } from "@/components/Skeletons";
 import StandingsSection from "@/components/StandingsSection";
-import DraftBoard, { receiveDraft, type DraftState } from "@/components/DraftBoard";
+import DraftBoard, { useDraftFeed, type DraftState } from "@/components/DraftBoard";
 import GameRules from "@/components/GameRules";
 import PickReveal from "@/components/PickReveal";
 import SeasonPanels from "@/components/SeasonPanels";
@@ -40,10 +40,10 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 export default function Home() {
-  const [draft, setDraft] = useState<DraftState | null>(null);
+  const { draft, poll, pickError, beginPick } = useDraftFeed();
   const [standings, setStandings] = useState<Standings | null>(null);
+  const appliedStandings = useRef(0);
   const [error, setError] = useState<string | null>(null);
-  const [pickError, setPickError] = useState("");
   const [mvpError, setMvpError] = useState("");
   const [refreshingPrices, setRefreshingPrices] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -53,28 +53,28 @@ export default function Home() {
   const [profileNotice, setProfileNotice] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
   const [revealPick, setRevealPick] = useState<DraftState["picks"][number] | null>(null);
-  const seenPickCount = useRef<number | null>(null);
-
-  const acceptDraft = useCallback((next: DraftState) => {
-    if (seenPickCount.current !== null && next.picks.length > seenPickCount.current && next.status === "drafting") {
-      setRevealPick(next.picks.at(-1) ?? null);
-    }
-    seenPickCount.current = next.picks.length;
-    setDraft(next);
-  }, []);
+  const dismissReveal = useCallback(() => setRevealPick(null), []);
 
   // The draft payload is committed immediately so the page shell paints fast;
   // the season area shows skeletons until the slower standings fetch lands.
   const loadDraft = useCallback(async (refreshPrices = false) => {
-    const nextDraft = receiveDraft(await getJson<DraftState>("/api/draft"));
-    acceptDraft(nextDraft);
-    if (nextDraft.status === "running" || nextDraft.status === "finished") {
-      setStandings(await getJson<Standings>(refreshPrices ? "/api/standings?refresh=1" : "/api/standings"));
+    const accepted = await poll(() => getJson<DraftState>("/api/draft"));
+    if (!accepted) return;
+    const { next, previous } = accepted;
+    if (previous && next.picks.length > previous.picks.length && next.status === "drafting") {
+      setRevealPick(next.picks.at(-1) ?? null);
     }
-    return nextDraft;
-  }, [acceptDraft]);
+    if (next.status === "running" || next.status === "finished") {
+      const result = await getJson<Standings>(refreshPrices ? "/api/standings?refresh=1" : "/api/standings");
+      if (accepted.request > appliedStandings.current) {
+        appliedStandings.current = accepted.request;
+        setStandings(result);
+      }
+    }
+  }, [poll]);
 
-  useEffect(() => {
+  const loadOnMount = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -86,7 +86,8 @@ export default function Home() {
     return () => { cancelled = true; };
   }, [loadDraft]);
 
-  useEffect(() => {
+  const watchRulesHash = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
     const syncRulesHash = () => {
       if (window.location.hash === "#rules") setRulesOpen(true);
     };
@@ -98,21 +99,24 @@ export default function Home() {
     };
   }, []);
 
-  useEffect(() => {
+  const hasStandings = standings !== null;
+  const watchDraft = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
     const needsPoll =
+      draft?.status === "registration" ||
       draft?.status === "drafting" ||
       draft?.status === "drafted" ||
-      ((draft?.status === "running" || draft?.status === "finished") && !standings);
+      ((draft?.status === "running" || draft?.status === "finished") && !hasStandings);
     if (!needsPoll) return;
-    const timer = window.setInterval(() => { loadDraft().catch(() => {}); }, 2000);
+    const timer = window.setInterval(() => { loadDraft().catch(() => {}); }, draft?.status === "registration" ? 3000 : 2000);
     return () => window.clearInterval(timer);
-  }, [draft?.status, standings, loadDraft]);
+  }, [draft?.status, hasStandings, loadDraft]);
 
   // The quote endpoint caches prices for five minutes, but a lightweight
   // minute poll keeps snapshots, countdowns, and a newly finished season from
   // requiring a manual reload.
-  useEffect(() => {
-    if (draft?.status !== "running") return;
+  const watchSeason = useCallback((node: HTMLElement | null) => {
+    if (!node || draft?.status !== "running") return;
     const timer = window.setInterval(() => {
       void (async () => {
         try {
@@ -137,7 +141,7 @@ export default function Home() {
   }
 
   const onPick = useCallback(async (symbol: string, turnSeq: number) => {
-    setPickError("");
+    const reportError = beginPick();
     try {
       const response = await fetch("/api/draft/pick", {
         method: "POST",
@@ -145,13 +149,13 @@ export default function Home() {
         body: JSON.stringify({ symbol, turnSeq }),
       });
       if (!response.ok) {
-        setPickError(((await response.json().catch(() => ({}))) as { error?: string }).error ?? `Pick failed (HTTP ${response.status})`);
+        reportError(((await response.json().catch(() => ({}))) as { error?: string }).error ?? `Pick failed (HTTP ${response.status})`);
       }
     } catch (cause) {
-      setPickError(String(cause));
+      reportError(String(cause));
     }
     await loadDraft().catch(() => {});
-  }, [loadDraft]);
+  }, [beginPick, loadDraft]);
 
   const onChooseMvp = useCallback(async (symbol: string) => {
     setMvpError("");
@@ -199,7 +203,7 @@ export default function Home() {
   }
 
   if (error) return <main className="p-8">Failed to load: {error}</main>;
-  if (!draft) return <PageSkeleton />;
+  if (!draft) return <div className="contents" ref={loadOnMount}><PageSkeleton /></div>;
 
   const loggedIn = draft.yourPlayerId !== null;
   const me = loggedIn ? draft.roster.find((player) => player.id === draft.yourPlayerId) : undefined;
@@ -208,8 +212,8 @@ export default function Home() {
 
   return (
     // `body` is a flex column: w-full stops content from setting this width, min-w-0 lets it shrink.
-    <main className="mx-auto w-full min-w-0 max-w-5xl space-y-6 p-4 sm:p-8">
-      <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/70 bg-white/75 p-4 shadow-sm backdrop-blur dark:border-white/10 dark:bg-gray-950/65 sm:p-5">
+    <main ref={watchDraft} className="mx-auto w-full min-w-0 max-w-5xl space-y-6 p-4 sm:p-8">
+      <header ref={watchRulesHash} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/70 bg-white/75 p-4 shadow-sm backdrop-blur dark:border-white/10 dark:bg-gray-950/65 sm:p-5">
         <div>
           <p className="mb-1 text-xs font-bold uppercase tracking-[0.22em] text-indigo-600 dark:text-indigo-400">Office stock league</p>
           <h1 className="text-2xl font-bold">{standings?.race.name ?? draft.raceName}</h1>
@@ -334,7 +338,7 @@ export default function Home() {
         <SeasonSkeleton roster={draft.roster} currency={draft.currency} daysRemaining={draft.daysRemaining} matchupWeek={draft.matchupWeek} status={draft.status === "finished" ? "finished" : "running"} />
       ) : inSeason && standings ? (
         <>
-          <section className="grid gap-3 rounded-2xl bg-gray-900 p-5 text-white tabular-nums shadow-xl sm:grid-cols-[1fr_auto] sm:items-center">
+          <section ref={watchSeason} className="grid gap-3 rounded-2xl bg-gray-900 p-5 text-white tabular-nums shadow-xl sm:grid-cols-[1fr_auto] sm:items-center">
             <div>
               <p className="text-sm uppercase tracking-widest text-gray-400">
                 {standings.race.status === "finished" ? "Final standings" : "Race to year-end"}
@@ -405,7 +409,7 @@ export default function Home() {
           key={revealPick.pickIndex}
           pick={revealPick}
           player={draft.roster.find((player) => player.id === revealPick.playerId)}
-          onDone={() => setRevealPick(null)}
+          onDone={dismissReveal}
         />
       )}
     </main>

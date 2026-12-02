@@ -117,6 +117,21 @@ describe("fix 2: merger-map splits have a stable id and apply once", () => {
 });
 
 describe("fix 3: successor rows", () => {
+  it("converts a short that only holds a sibling of the mapped ticker", () => {
+    const sibling = holding({ side: "short", assetId: 12, symbol: "BLUE~AMBER", sourceId: "BLUE" });
+    const listings = [listing({ symbol: "BLUE", sourceId: "BLUE" }), listing({ ...sibling, id: 12 })];
+    const plan = planFromMapping([sibling], listings, { from: "BLUE", kind: "stock", acquirer: "PURPLE", ratio: 2 }, now);
+    expect(plan.positionPatches).toMatchObject([{ positionId: 1, quantity: 20, startPrice: 50 }]);
+  });
+
+  it.each([{ kind: "rename", to: "REUSED" }, { kind: "stock", acquirer: "REUSED", ratio: 2 }] as const)(
+    "refuses a mapped $kind of a cash-settled short", mapping => {
+      const cash = { symbol: "PURPLE", type: "cash", priceSource: "none", sourceId: "" };
+      expect(() => planFromMapping([holding({ ...cash, side: "short", quantity: 1400 })], [listing(cash)],
+        { ...mapping, from: "PURPLE" }, now)).toThrow(/cash/i);
+    },
+  );
+
   it("refuses a second conversion into a successor row the player already holds", () => {
     expect(() => planStockConversion(
       [

@@ -1,0 +1,98 @@
+import { randomUUID } from "node:crypto";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
+import { NextRequest } from "next/server";
+import postgres from "postgres";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "@db/schema";
+import { POST } from "@/app/api/admin/corporate-actions/route";
+import { GET } from "@/app/api/standings/route";
+import type { MergerMapping } from "@/lib/corporateActions";
+import type { AppDb } from "@/lib/db";
+import { runSnapshot } from "@/lib/snapshot";
+
+let db: AppDb;
+const mappings: MergerMapping[] = [];
+vi.mock("@/lib/db", () => ({ getDb: () => db }));
+vi.mock("@/lib/mergerMap", () => ({ get mergerMappings() { return mappings; } }));
+vi.mock("@/lib/raceClock", async original => ({ ...await original<typeof import("@/lib/raceClock")>(), advanceRaceClock: vi.fn() }));
+vi.mock("@/lib/prices", async original => ({
+  ...await original<typeof import("@/lib/prices")>(),
+  fetchYahooSplitEvents: async () => [],
+  getPrices: async () => new Map(Object.entries({ "yahoo:PURPLE": { price: 70 }, "yahoo:REUSED": { price: 1.5 },
+    "yahoo:BLUE": { error: "retired" }, "none:": { price: 1 } })),
+}));
+
+function action(body: object) {
+  return POST(new Request("http://localhost/api/admin/corporate-actions", { method: "POST", body: JSON.stringify(body) }));
+}
+
+async function refreshAndSnapshot(playerId: number, positionId: number) {
+  const response = await GET(new NextRequest("http://localhost/api/standings?refresh=1"));
+  expect(response.status).toBe(200);
+  const { players } = await response.json();
+  const refreshed = players.find((player: { id: number }) => player.id === playerId).positions
+    .find((position: { positionId: number }) => position.positionId === positionId);
+  expect(await runSnapshot({ now: new Date("2027-02-15T18:00:00Z") })).toMatchObject({ recorded: 2 });
+  const snapshot = (await db.select().from(schema.snapshots)).find(row => row.playerId === playerId)!;
+  const saved = (snapshot.breakdown as { positionId: number }[]).find(row => row.positionId === positionId);
+  return [refreshed, saved];
+}
+
+describe.skipIf(!process.env.TEST_POSTGRES_SOCKET)("short corporate actions on PostgreSQL", () => {
+  const database = `corp_${randomUUID().replaceAll("-", "")}`;
+  let admin: postgres.Sql;
+  let sql: postgres.Sql;
+  beforeAll(async () => {
+    const options = { host: process.env.TEST_POSTGRES_SOCKET, user: "postgres" };
+    admin = postgres({ ...options, database: "postgres" });
+    await admin`CREATE DATABASE ${admin(database)}`;
+    sql = postgres({ ...options, database });
+    db = drizzle(sql, { schema });
+    await migrate(db, { migrationsFolder: "drizzle" });
+  });
+  afterAll(async () => {
+    await sql?.end();
+    await admin`DROP DATABASE IF EXISTS ${admin(database)}`;
+    await admin.end();
+  });
+  beforeEach(async () => {
+    mappings.length = 0;
+    await sql`TRUNCATE races, snapshots, positions, assets, players RESTART IDENTITY`;
+    await db.insert(schema.races).values({ id: 1, status: "running", startedAt: new Date("2026-01-01"), endAt: new Date("2027-12-31") });
+    await db.insert(schema.players).values(["Ada", "Grace"].map(name => ({ name, username: name, passwordHash: "unused" })));
+  });
+
+  async function seed(symbols: string[], quantity: number, startPrice: number) {
+    await db.insert(schema.assets).values(symbols.map(symbol => ({ symbol, name: symbol, priceSource: "yahoo", sourceId: symbol, type: "equity" })));
+    const base = { quantity, startPrice, allocation: 1000 };
+    await db.insert(schema.positions).values([
+      { ...base, playerId: 1, assetId: 1, pickIndex: 0 },
+      { ...base, playerId: 2, assetId: 1, side: "short", pickIndex: null },
+      ...(symbols.length > 1 ? [{ ...base, playerId: 2, assetId: 2, pickIndex: 1 },
+        { ...base, playerId: 1, assetId: 2, side: "short", pickIndex: null }] : []),
+    ]);
+  }
+
+  it.each([false, true])("converts the synthetic short on refresh and in the next snapshot (existing acquirer: %s)", async existing => {
+    await seed(existing ? ["AMBER", "BLUE", "PURPLE"] : ["AMBER", "BLUE"], 10, 100);
+    expect((await action({ kind: "stock", symbol: "AMBER", acquirerSymbol: "BLUE", ratio: 1 })).status).toBe(200);
+    mappings.push({ kind: "stock", from: "BLUE", acquirer: "PURPLE", ratio: 2 });
+    for (const row of await refreshAndSnapshot(2, 2)) {
+      expect(row).toMatchObject({ positionId: 2, side: "short", quantity: 20, allocation: 1000, priceBasis: "live", value: -400 });
+    }
+    const positions = await db.select().from(schema.positions);
+    expect(positions).toHaveLength(4);
+    for (const row of positions) expect(row).toMatchObject({ quantity: 20, startPrice: 50, allocation: 1000 });
+  });
+
+  it.each(["rename", "stock"])("keeps the buyout fixed after a later %s", async kind => {
+    await seed(["PURPLE"], 20, 50);
+    expect((await action({ kind: "cash", symbol: "PURPLE", cashPerShare: 70 })).status).toBe(200);
+    const attempted = await action({ kind, symbol: "PURPLE", toSymbol: "REUSED", acquirerSymbol: "REUSED", ratio: 1 });
+    for (const row of await refreshAndSnapshot(2, 2)) {
+      expect(row).toMatchObject({ positionId: 2, side: "short", quantity: 1400, allocation: 1000, priceBasis: "cash", value: -400 });
+    }
+    expect(attempted.status).toBe(400);
+  });
+});

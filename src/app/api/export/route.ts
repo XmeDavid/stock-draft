@@ -4,6 +4,7 @@ import { percentGain } from "@/lib/valuation";
 import { buildWorkbook } from "@/lib/export";
 import { mvpRevealed, publicSnapshot, selectionVisibility } from "@/lib/mvpReveal";
 import type { NextRequest } from "next/server";
+import { privateResponseHeaders } from "@/lib/privateResponse";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest) {
 
   return new Response(new Uint8Array(buf), {
     headers: {
+      ...privateResponseHeaders,
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "Content-Disposition": `attachment; filename="race-${new Date().toISOString().slice(0, 10)}.xlsx"`,
     },

@@ -7,6 +7,7 @@ import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
 import { turnFor } from "@/lib/draftOrder";
 import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
 import { isAdminRequest, mvpRevealed } from "@/lib/mvpReveal";
+import { privateResponseHeaders } from "@/lib/privateResponse";
 import { logoUrlForSymbol } from "@/lib/logos";
 import { matchupThrough, matchupWeek } from "@/lib/gamification";
 import { shortTargets } from "@/lib/shortTargets";
@@ -93,5 +94,5 @@ export async function GET(req: NextRequest) {
       logoUrl: logoUrlForSymbol(asset.symbol),
       isMvp: (revealed || isAdmin || position.playerId === yourPlayerId) && position.isMvp,
     })),
-  });
+  }, { headers: privateResponseHeaders });
 }

@@ -101,6 +101,16 @@ vi.mock("@/lib/data", () => ({
 const { GET } = await import("@/app/api/standings/route");
 const { GET: getDraft } = await import("@/app/api/draft/route");
 const { GET: getExport } = await import("@/app/api/export/route");
+const { GET: getIntraday } = await import("@/app/api/standings/intraday/route");
+
+it.each([
+  ["/api/draft", getDraft], ["/api/export", getExport], ["/api/standings", GET],
+  ["/api/standings?refresh=1", GET], ["/api/standings/intraday?range=1d", getIntraday],
+  ["/api/standings/intraday?range=1w", getIntraday], ["/api/standings/intraday", getIntraday],
+] as const)("disables shared and private storage on %s", async (path, handler) => {
+  const response = await handler(new NextRequest(`http://localhost${path}`));
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+});
 
 type Body = {
   players: {

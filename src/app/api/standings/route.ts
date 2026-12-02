@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { privateResponseHeaders } from "@/lib/privateResponse";
 import { mvpRevealed, publicSnapshot, selectionVisibility } from "@/lib/mvpReveal";
 import { shortTargets } from "@/lib/shortTargets";
 import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
@@ -457,5 +458,5 @@ export async function GET(req: NextRequest) {
       currentWeek: weeklyMatchups.at(-1)?.week ?? 0,
     },
     awards,
-  });
+  }, { headers: privateResponseHeaders });
 }

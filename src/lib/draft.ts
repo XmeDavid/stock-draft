@@ -115,10 +115,10 @@ export async function makePick(
       const { name, type, currency: quoteCurrency } = resolved;
       const [asset] = await tx.insert(assets).values({ symbol, name, type, priceSource: "yahoo", sourceId: symbol, quoteCurrency })
         .onConflictDoUpdate({ target: assets.symbol, set: { name, type, quoteCurrency } }).returning({ id: assets.id });
-      const draftClock = applyPick(clock, { ...receipt, now: Date.now() });
       const pickIndex = race.currentPickIndex;
       const playerId = receipt.playerId;
       await tx.insert(positions).values({ playerId, assetId: asset.id, allocation: race.perPickAmount, pickIndex });
+      const draftClock = applyPick(clock, { ...receipt, now: Date.now() });
       const done = draftClock.phase === "done";
       await tx.update(races).set({ currentPickIndex: pickIndex + 1, draftClock, status: done ? "drafted" : "drafting" })
         .where(eq(races.id, 1));

@@ -79,7 +79,9 @@ export function scriptedDraft(seed: number) {
       } else if (end !== null && lookup < 0.48) {
         send(poll(expiresAt - 1));
         send(poll(expiresAt));
-        send(pick(owner, now, { stale: true, receivedAt }));
+        // Wrong owner plus stale sequence has no specified error precedence.
+        if (model.turn?.playerId === owner) send(pick(owner, now, { stale: true, receivedAt }));
+        else send(release(now, true));
       } else {
         if (lookup > 0.77) send(pause(now + 1));
         send(poll(expiresAt - 1));

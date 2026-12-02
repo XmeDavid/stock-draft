@@ -47,7 +47,7 @@ export default function ShortPanel({ draft, onLock, admin = false }: { draft: Dr
       ))}
       {draft.shorts.map((short) => (
         <p key={short.playerId} className="rounded-lg bg-white p-3 text-sm dark:bg-gray-900">
-          <strong>{names.get(short.playerId)}</strong> shorted {short.targetPlayerId !== null && `${names.get(short.targetPlayerId)}’s `}<strong>{short.symbol}</strong>
+          <strong>{names.get(short.playerId)}</strong> shorted {short.targetPlayerId !== null && `${names.get(short.targetPlayerId)}’s `}<strong>{short.symbol}</strong>{short.currentSymbol && ` (now ${short.currentSymbol})`}
         </p>
       ))}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}

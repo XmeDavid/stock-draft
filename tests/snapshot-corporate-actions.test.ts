@@ -110,6 +110,16 @@ it("writes the capped overlay, not the underlying asset value, on the final snap
   expect(mocks.inserted[0]).toMatchObject({ totalValue: -1000, breakdown: [{ side: "short", price: 250, value: -1000 }] });
 });
 
+it("preserves the drafted short ticker when the opening day's snapshot is replaced", async () => {
+  mocks.short = true;
+  mocks.quantities = [10]; mocks.revisions = [0];
+  const now = new Date("2027-02-01T18:00:00Z");
+  mocks.history.push({ playerId: 10, capturedAt: now,
+    breakdown: [{ positionId: 1, assetId: 5, side: "short", price: 100, quantity: 10, symbol: "OLD" }] });
+  await runSnapshot({ fetchPrices: prices(100), now });
+  expect(mocks.inserted[0].breakdown[0]).toMatchObject({ symbol: "ACME", draftedSymbol: "OLD" });
+});
+
 describe("fix 5: snapshots never mix old quantities with new prices", () => {
   it("reloads holdings after another request applied a split during the quote fetch", async () => {
     // Loaded at 10 shares; a concurrent standings request then split ACME 2-for-1 (revision 0 → 1).

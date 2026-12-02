@@ -40,7 +40,7 @@ export type DraftState = {
   shortLockedCount: number;
   shortPlayerIds: number[];
   yourShortSymbol: string | null;
-  shorts: { playerId: number; targetPlayerId: number | null; symbol: string }[];
+  shorts: { playerId: number; targetPlayerId: number | null; symbol: string; currentSymbol?: string }[];
   picks: DraftPick[];
 };
 

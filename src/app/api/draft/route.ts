@@ -1,7 +1,4 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { asc, eq } from "drizzle-orm";
-import { assets, players, positions } from "@db/schema";
-import { getDb } from "@/lib/db";
 import { getOpeningBreakdowns } from "@/lib/data";
 import { advanceDraft } from "@/lib/draft";
 import { clockView, type DraftClock } from "@/lib/draftClock";
@@ -19,18 +16,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   await advanceRaceClock();
-  const { race, now, snapshotAt } = await advanceDraft();
-  const db = getDb();
-  const playerRows = await db
-    .select({
-      id: players.id,
-      name: players.name,
-      username: players.username,
-      strategy: players.strategy,
-      color: players.color,
-    })
-    .from(players)
-    .orderBy(asc(players.id));
+  const { race, now, snapshotAt, playerRows, positionRows } = await advanceDraft();
 
   const raw = Array.isArray(race.draftOrder) ? race.draftOrder : [];
   const order = raw.map(Number).filter((id) => Number.isFinite(id));
@@ -41,11 +27,6 @@ export async function GET(req: NextRequest) {
     : null;
   const isAdmin = isAdminRequest(req);
 
-  const positionRows = await db
-    .select({ position: positions, asset: assets })
-    .from(positions)
-    .innerJoin(assets, eq(positions.assetId, assets.id))
-    .orderBy(asc(positions.pickIndex));
   // While drafting, only picks below the current index belong to this draft.
   const picks = positionRows.filter(({ position }) => position.pickIndex !== null && position.side !== "short"
     && (race.status !== "drafting" || position.pickIndex < race.currentPickIndex));

@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { assets, players, positions, races } from "@db/schema";
 import { getDb, type AppDb } from "@/lib/db";
 import {
@@ -137,24 +137,47 @@ export async function makePick(
   }
 }
 
-const monotonicNow = () => performance.timeOrigin + performance.now();
+let snapshotTurn = Promise.resolve();
 
-export async function advanceDraft(): Promise<{ race: Race; now: number; snapshotAt: number }> {
-  // Outside a draft, read without the row lock so pages never queue behind a writer (same as master).
-  // The stamp is taken before the read, so it never claims newer data than it saw.
-  const unlockedAt = monotonicNow();
-  const current = await getRace();
-  if (current.status !== "drafting") return { race: current, now: Date.now(), snapshotAt: unlockedAt };
-  return getDb().transaction(async tx => {
-    await tx.insert(races).values({ id: 1 }).onConflictDoNothing();
-    const locked = await lockRace(tx);
-    const now = Date.now();
-    const snapshotAt = monotonicNow();
-    if (locked.status !== "drafting") return { race: locked, now, snapshotAt };
-    const draftClock = advanceClock(pickingClock(locked, now), now);
-    if (draftClock !== locked.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));
-    return { race: { ...locked, draftClock }, now, snapshotAt };
-  });
+function stampRaceRead<T>(read: () => T | Promise<T>) {
+  const sample = snapshotTurn.then(async () => ({
+    race: await read(), now: Date.now(), snapshotAt: performance.timeOrigin + performance.now(),
+  }));
+  snapshotTurn = sample.then(() => {}, () => {});
+  return sample;
+}
+
+async function readDraftRows(tx: Transaction) {
+  const playerRows = await tx.select({
+    id: players.id, name: players.name, username: players.username, strategy: players.strategy, color: players.color,
+  }).from(players).orderBy(asc(players.id));
+  const positionRows = await tx.select({ position: positions, asset: assets }).from(positions)
+    .innerJoin(assets, eq(positions.assetId, assets.id)).orderBy(asc(positions.pickIndex));
+  return { playerRows, positionRows };
+}
+
+export async function advanceDraft() {
+  const db = getDb();
+  for (;;) {
+    const view = await db.transaction(async tx => {
+      const { race, now, snapshotAt } = await stampRaceRead(async () => (await tx.select().from(races).where(eq(races.id, 1)).limit(1))[0]);
+      if (!race) return "missing";
+      if (race.status === "drafting") return "drafting";
+      return { race, now, snapshotAt, ...await readDraftRows(tx) };
+    }, { isolationLevel: "repeatable read", accessMode: "read only" });
+    if (view === "missing") { await getRace(); continue; }
+    if (view !== "drafting") return view;
+
+    const active = await db.transaction(async tx => {
+      const [locked] = await tx.select().from(races).where(and(eq(races.id, 1), eq(races.status, "drafting"))).for("update");
+      if (!locked) return null;
+      const { race, now, snapshotAt } = await stampRaceRead(() => locked);
+      const draftClock = advanceClock(pickingClock(race, now), now);
+      if (draftClock !== race.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));
+      return { race: { ...race, draftClock }, now, snapshotAt, ...await readDraftRows(tx) };
+    });
+    if (active) return active;
+  }
 }
 
 export async function setDraftPaused(paused: boolean) {

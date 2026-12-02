@@ -4,8 +4,11 @@ import { getDb, type AppDb } from "@/lib/db";
 
 export async function getRace() {
   const db = getDb();
+  const read = () => db.select().from(races).where(eq(races.id, 1)).limit(1);
+  const [existing] = await read();
+  if (existing) return existing;
   await db.insert(races).values({ id: 1 }).onConflictDoNothing();
-  const [race] = await db.select().from(races).where(eq(races.id, 1)).limit(1);
+  const [race] = await read();
   if (!race) throw new Error("Race could not be initialized");
   return race;
 }

@@ -1,6 +1,8 @@
+import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
+import { draftSeeds, scriptedDraft } from "./helpers/draftClockFuzz";
 import { DraftTimeline, overtimeOrder, type Rejection } from "./helpers/draftClockOracle";
-import { draft, pause, pick, poll, resume, scenarios } from "./helpers/draftClockScenarios";
+import { draft, pause, pick, poll, reserve, resume, scenarios } from "./helpers/draftClockScenarios";
 
 describe("independent draft timeline", () => {
   it.each(scenarios)("$name", (scenario) => {
@@ -19,17 +21,16 @@ describe("independent draft timeline", () => {
     expect(timeline.accounts.every((account) => account.picksMade === scenario.draft.picksPerPlayer)).toBe(true);
   });
 
-  it("assigns no pick to a timeout and dates each missed turn independently of polling cadence", () => {
+  it("assigns no pick to a timeout and never bills the successor for a late poll", () => {
     const input = draft([13, 4], 1, 5, 4, 2);
     const late = new DraftTimeline(input);
     late.act(poll(25));
-    const frequent = new DraftTimeline(input);
-    for (let now = 0; now <= 25; now++) frequent.act(poll(now));
-    expect(late.ledger).toEqual(frequent.ledger);
+    late.act(poll(25));
     expect(late.ledger.map(({ turn, endedAt, chargedMs }) => [turn.playerId, endedAt, chargedMs]))
-      .toEqual([[13, 5, 5], [4, 10, 5], [4, 14, 4], [13, 18, 4], [4, 22, 4]]);
+      .toEqual([[13, 25, 5]]);
     expect(late.pickLog()).toEqual([]);
-    expect(late.turn).toEqual({ phase: "overtime", playerId: 13, startedAt: 22 });
+    expect(late.turn).toMatchObject({ phase: "main", playerId: 4, issuedAt: 25, pauses: [] });
+    expect(late.deadline()).toBe(30);
   });
 
   it("ranks by overtime, descending drop, then original seat, excluding finished and on-time players", () => {
@@ -43,11 +44,12 @@ describe("independent draft timeline", () => {
 
   it("keeps the nominated overtime turn even once another player's live total is lower", () => {
     const timeline = new DraftTimeline(draft([99, 2], 1, 4, 9, 2));
-    timeline.act(poll(10));
-    expect(overtimeOrder(timeline.liveAccounts(11), 1)).toEqual([99, 2]);
-    expect(timeline.turn).toEqual({ phase: "overtime", playerId: 2, startedAt: 8 });
-    expect(timeline.act(pick(99, 11))).toBe("not_your_turn");
-    expect(timeline.act(pick(2, 11))).toBeNull();
+    timeline.act(poll(6));
+    timeline.act(poll(12));
+    expect(overtimeOrder(timeline.liveAccounts(15), 1)).toEqual([99, 2]);
+    expect(timeline.turn).toMatchObject({ phase: "overtime", playerId: 2, issuedAt: 12 });
+    expect(timeline.act(pick(99, 15))).toBe("not_your_turn");
+    expect(timeline.act(pick(2, 15))).toBeNull();
     expect(timeline.turn?.playerId).toBe(99);
   });
 
@@ -60,5 +62,73 @@ describe("independent draft timeline", () => {
     timeline.act(resume(100));
     expect(timeline.deadline()).toBe(105);
     expect(timeline.issued).toBe(1);
+  });
+
+  it("keeps the reservation's receipt and lock times distinct across a paused handoff", () => {
+    const model = new DraftTimeline(draft([13, 4], 1, 10, 4));
+    model.act(pause(2));
+    model.act(resume(7));
+    model.act(pause(12));
+    expect(model.turn).toMatchObject({ issuedAt: 0, pauses: [{ from: 2, to: 7 }] });
+    expect(model.startedAt).toBe(5);
+    expect(model.act(reserve(13, 20, 15_000, { receivedAt: 10 }))).toBeNull();
+    expect(model.pending).toEqual({ playerId: 13, seq: model.turn?.seq, receivedAt: 10, expiresAt: 15_020 });
+    expect(model.holdsTurn(15_019)).toBe(true);
+    expect(model.holdsTurn(15_020)).toBe(false);
+    model.act(pick(13, 300, { receivedAt: 10 }));
+    expect(model.ledger[0].chargedMs).toBe(5);
+    expect(model.pending).toBeNull();
+    expect(model.turn).toMatchObject({ issuedAt: 300, pauses: [] });
+    expect(model.pausedAt).toBe(300);
+    expect(model.startedAt).toBe(300);
+    expect(model.deadline()).toBeNull();
+    model.act(resume(307));
+    expect(model.deadline()).toBe(317);
+  });
+
+  it.each(draftSeeds)("preserves independent accounting and snake invariants for seed %i", (seed) => {
+    const { input, actions } = scriptedDraft(seed);
+    const model = new DraftTimeline(input);
+    let wall = input.now;
+    let activeMs = 0;
+    let paused = false;
+    let lastSlot = -1;
+    const initialBank = input.config.bankMs;
+    for (const action of actions) {
+      const before = model.accounts;
+      const turn = model.turn;
+      assert.ok(action.at >= wall);
+      if (turn && !paused) activeMs += action.at - wall;
+      wall = action.at;
+      if (action.type === "pause" && turn) paused = true;
+      if (action.type === "resume") paused = false;
+      const rejection = model.act(action);
+      if (action.type === "pick" && rejection === null && turn?.phase === "main") {
+        const seat = input.order.indexOf(action.playerId);
+        const round = before[seat].picksMade;
+        const slot = input.order.length * round + (round % 2 === 0 ? seat : input.order.length - 1 - seat);
+        assert.equal(turn.slot, slot);
+        assert.ok(slot > lastSlot);
+        lastSlot = slot;
+      }
+      if (action.type === "advance") {
+        const frame = () => [model.turn, model.issued, model.accounts, model.pending, model.ledger.length, model.pausedAt];
+        const saved = JSON.parse(JSON.stringify(frame()));
+        model.act(action);
+        assert.deepEqual(frame(), saved, "reapplying a poll changed the timeline");
+      }
+      if (initialBank !== null) {
+        let charged = 0;
+        for (const [seat, account] of model.accounts.entries()) {
+          assert.ok(account.bankMs! >= 0 && account.bankMs! <= before[seat].bankMs!);
+          charged += initialBank - account.bankMs! + account.overtimeMs;
+        }
+        assert.ok(charged <= activeMs, `charged ${charged} ms for only ${activeMs} ms of active wall time`);
+      }
+    }
+    assert.equal(model.turn, null);
+    assert.equal(model.pending, null);
+    assert.equal(model.pickLog().length, input.order.length * input.picksPerPlayer);
+    for (const account of model.accounts) assert.equal(account.picksMade, input.picksPerPlayer);
   });
 });

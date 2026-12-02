@@ -33,6 +33,8 @@ export default function StockPicker({
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [locking, setLocking] = useState(false);
+  // The lock error from the parent belongs to the symbol we tried to lock, not to a newer selection.
+  const [attempted, setAttempted] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   useEffect(() => {
@@ -85,9 +87,12 @@ export default function StockPicker({
   async function lockPick() {
     if (!selected) return;
     setLocking(true);
+    setAttempted(selected.symbol);
     await onConfirm(selected.symbol);
     setLocking(false);
   }
+
+  const shownError = error && (selected === null || selected.symbol === attempted) ? error : "";
 
   return (
     <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-900">
@@ -188,7 +193,7 @@ export default function StockPicker({
         </div>
       )}
 
-      {(message || error) && <p className="mt-3 text-sm text-red-600">{error || message}</p>}
+      {(message || shownError) && <p className="mt-3 text-sm text-red-600">{shownError || message}</p>}
       {!selected && !message && query.length < 2 && (
         <p className="mt-2 text-xs text-gray-500">Search by company name or Yahoo Finance ticker.</p>
       )}

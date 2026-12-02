@@ -413,7 +413,8 @@ export default function Home() {
         <DraftBoard draft={draft} onPick={onPick} onChooseMvp={onChooseMvp} onChooseShort={onChooseShort} pickError={pickError} mvpError={mvpError} />
       )}
 
-      {revealPick && (
+      {/* The celebration is modal; never let it cover the controls of the player now on the clock. */}
+      {revealPick && !draft.yourTurn && (
         <PickReveal
           key={revealPick.pickIndex}
           pick={revealPick}

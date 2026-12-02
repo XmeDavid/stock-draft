@@ -93,10 +93,11 @@ export default function AdminConsole() {
     if (node) load().catch((e: Error) => setError(e.message));
   }, [load]);
 
-  // Poll while the draft is live so the board advances without a reload; keep
-  // polling once drafted so the auto-start flip to `running` is picked up.
+  // Poll during registration so new players appear (and Start enables) without a reload,
+  // while the draft is live so the board advances, and once drafted so the auto-start
+  // flip to `running` is picked up.
   const watchDraft = useCallback((node: HTMLElement | null) => {
-    if (!node || (draft?.status !== "drafting" && draft?.status !== "drafted")) return;
+    if (!node || (draft?.status !== "registration" && draft?.status !== "drafting" && draft?.status !== "drafted")) return;
     const t = setInterval(() => { load().catch(() => {}); }, 2000);
     return () => clearInterval(t);
   }, [draft?.status, load]);

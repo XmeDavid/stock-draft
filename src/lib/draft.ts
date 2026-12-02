@@ -8,6 +8,7 @@ import {
 import { ACTION_LOG_SYMBOL } from "@/lib/corporateActions";
 import { findDraftedIssuer } from "@/lib/issuer";
 import { InvalidTickerError, resolveTicker } from "@/lib/prices";
+import { getRace } from "@/lib/race";
 export { turnFor } from "@/lib/draftOrder";
 
 type Race = typeof races.$inferSelect;
@@ -136,12 +137,19 @@ export async function makePick(
   }
 }
 
+const monotonicNow = () => performance.timeOrigin + performance.now();
+
 export async function advanceDraft(): Promise<{ race: Race; now: number; snapshotAt: number }> {
+  // Outside a draft, read without the row lock so pages never queue behind a writer (same as master).
+  // The stamp is taken before the read, so it never claims newer data than it saw.
+  const unlockedAt = monotonicNow();
+  const current = await getRace();
+  if (current.status !== "drafting") return { race: current, now: Date.now(), snapshotAt: unlockedAt };
   return getDb().transaction(async tx => {
     await tx.insert(races).values({ id: 1 }).onConflictDoNothing();
     const locked = await lockRace(tx);
     const now = Date.now();
-    const snapshotAt = performance.timeOrigin + performance.now();
+    const snapshotAt = monotonicNow();
     if (locked.status !== "drafting") return { race: locked, now, snapshotAt };
     const draftClock = advanceClock(pickingClock(locked, now), now);
     if (draftClock !== locked.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));

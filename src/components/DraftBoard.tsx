@@ -124,6 +124,9 @@ function ClockBar({ draft, columns, currentPick, remaining }: {
   const playerById = new Map(columns.map(player => [player.id, player]));
   const banks = new Map(clock?.players.map(player => [player.playerId, player]));
   const queue = clock?.overtimeQueue ?? [];
+  // The server's queue is the projected order for the *next* turn; whoever is on the clock now goes first.
+  const overtimeOrder = clock?.phase === "overtime" && currentPlayerId !== null && queue.includes(currentPlayerId)
+    ? [currentPlayerId, ...queue.filter(id => id !== currentPlayerId)] : queue;
   const finished = clock?.players.filter(player => player.dropNumber !== null && player.picksMade === draft.picksPerPlayer) ?? [];
 
   function badge(playerId: number) {
@@ -163,8 +166,9 @@ function ClockBar({ draft, columns, currentPick, remaining }: {
         {columns.filter(player => banks.get(player.id)?.dropNumber == null).map(player => badge(player.id))}
       </ul>
       {(queue.length > 0 || finished.length > 0) && <div className="mt-4 border-t border-white/15 pt-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">Overtime</h3>
-        <ol className="mt-2 flex flex-wrap gap-2">{queue.map(badge)}</ol>
+        <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">Overtime · turn order</h3>
+        <p className="mt-1 text-xs text-indigo-200">Times show overtime used. Least used picks next.</p>
+        <ol className="mt-2 flex flex-wrap gap-2">{overtimeOrder.map(badge)}</ol>
         {finished.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-indigo-200">
           Finished <ul className="flex flex-wrap gap-2">{finished.map(player => badge(player.playerId))}</ul>
         </div>}
@@ -282,7 +286,7 @@ export default function DraftBoard({
         <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/40">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-semibold">Choose your MVP</h3>
+              <h3 className="font-semibold">{draft.mvpRevealed ? "MVPs" : "Choose your MVP"}</h3>
               <p className="text-sm text-gray-600 dark:text-gray-300">
                 Its profit or loss counts 2×, with its value floored at zero.
               </p>

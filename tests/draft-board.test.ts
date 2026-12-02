@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import DraftBoard, { receiveDraft, useDraftFeed, type DraftState } from "@/components/DraftBoard";
-import { applyPick, clockView, createClock, pauseClock, reservePick, resumeClock } from "@/lib/draftClock";
+import { advanceClock, applyPick, clockView, createClock, pauseClock, reservePick, resumeClock } from "@/lib/draftClock";
 
 const clock = createClock({ order: [1, 2], picksPerPlayer: 1, now: 0, config: { bankMs: 2000, graceMs: 1000, overtimeShotMs: 1000 } });
 const draft: DraftState = {
@@ -126,5 +126,27 @@ describe("draft feed ordering", () => {
       expect(read().draft?.clock?.turnSeq).toBe(2);
       expect(read().draft?.yourPlayerId).toBeNull();
     });
+  });
+});
+
+describe("draft board labels", () => {
+  const render = (state: DraftState) => renderToStaticMarkup(createElement(DraftBoard, { draft: state, onPick: () => {} }));
+
+  it("lists the player on the overtime clock first, ahead of the projected queue", () => {
+    const base = createClock({ order: [1, 2], picksPerPlayer: 1, now: 0, config: { bankMs: 1000, graceMs: 0, overtimeShotMs: 1000 } });
+    const overtime = advanceClock(advanceClock(base, 2000), 3500);
+    expect(overtime.phase).toBe("overtime");
+    const view = clockView(overtime, 4000);
+    expect(view.currentPlayerId).toBe(2);
+    expect(view.overtimeQueue).toEqual([1, 2]);
+    const html = render({ ...draft, clock: view, currentPlayerId: 2, yourPlayerId: null, yourTurn: false });
+    const section = html.slice(html.indexOf("Overtime · turn order"));
+    expect(section.indexOf("Seat 2")).toBeLessThan(section.indexOf("Seat 1"));
+  });
+
+  it("stops asking for an MVP once the choices are revealed", () => {
+    const drafted = { ...draft, status: "drafted", clock: null, currentPlayerId: null, yourTurn: false };
+    expect(render(drafted)).toContain("Choose your MVP");
+    expect(render({ ...drafted, mvpRevealed: true })).not.toContain("Choose your MVP");
   });
 });

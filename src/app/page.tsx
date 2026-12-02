@@ -4,7 +4,7 @@ import Link from "next/link";
 import Leaderboard from "@/components/Leaderboard";
 import { PageSkeleton, Placeholder, SeasonSkeleton } from "@/components/Skeletons";
 import StandingsSection from "@/components/StandingsSection";
-import DraftBoard, { type DraftState } from "@/components/DraftBoard";
+import DraftBoard, { receiveDraft, type DraftState } from "@/components/DraftBoard";
 import GameRules from "@/components/GameRules";
 import PickReveal from "@/components/PickReveal";
 import SeasonPanels from "@/components/SeasonPanels";
@@ -66,7 +66,7 @@ export default function Home() {
   // The draft payload is committed immediately so the page shell paints fast;
   // the season area shows skeletons until the slower standings fetch lands.
   const loadDraft = useCallback(async (refreshPrices = false) => {
-    const nextDraft = await getJson<DraftState>("/api/draft");
+    const nextDraft = receiveDraft(await getJson<DraftState>("/api/draft"));
     acceptDraft(nextDraft);
     if (nextDraft.status === "running" || nextDraft.status === "finished") {
       setStandings(await getJson<Standings>(refreshPrices ? "/api/standings?refresh=1" : "/api/standings"));
@@ -136,13 +136,13 @@ export default function Home() {
     }
   }
 
-  const onPick = useCallback(async (symbol: string) => {
+  const onPick = useCallback(async (symbol: string, turnSeq: number) => {
     setPickError("");
     try {
       const response = await fetch("/api/draft/pick", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbol }),
+        body: JSON.stringify({ symbol, turnSeq }),
       });
       if (!response.ok) {
         setPickError(((await response.json().catch(() => ({}))) as { error?: string }).error ?? `Pick failed (HTTP ${response.status})`);

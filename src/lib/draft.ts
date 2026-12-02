@@ -1,12 +1,23 @@
 import { randomInt } from "node:crypto";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import { assets, players, positions, races } from "@db/schema";
-import { getDb } from "@/lib/db";
+import { getDb, type AppDb } from "@/lib/db";
+import {
+  advanceClock, applyPick, ClockError, createClock, pauseClock, resumeClock, type DraftClock,
+} from "@/lib/draftClock";
 import { getRace } from "@/lib/race";
 import { findDraftedIssuer } from "@/lib/issuer";
 import { resolveTicker } from "@/lib/prices";
 export { turnFor } from "@/lib/draftOrder";
-import { turnFor } from "@/lib/draftOrder";
+
+type Race = typeof races.$inferSelect;
+type Transaction = Parameters<Parameters<AppDb["transaction"]>[0]>[0];
+
+async function lockRace(tx: Transaction) {
+  const [race] = await tx.select().from(races).where(eq(races.id, 1)).for("update");
+  if (!race) throw httpError("Race was not found", 409);
+  return race;
+}
 
 function httpError(message: string, status: number): Error {
   const error = new Error(message);
@@ -23,44 +34,52 @@ function cryptoShuffle(ids: number[]): number[] {
   return result;
 }
 
-function readOrder(raw: unknown): number[] {
-  if (!Array.isArray(raw)) throw httpError("Draft order is not set", 409);
-  const order = raw.map(Number);
-  if (order.length === 0 || order.some((id) => !Number.isFinite(id))) {
-    throw httpError("Draft order is invalid", 409);
+function newClock(race: Race, order: number[], bankSeconds: number, now: number) {
+  return createClock({ order, picksPerPlayer: race.picksPerPlayer, now, config: {
+    bankMs: bankSeconds ? bankSeconds * 1000 : null,
+    overtimeShotMs: race.overtimeShotSeconds * 1000, graceMs: 5000,
+  } });
+}
+
+function pickingClock(race: Race, now: number): DraftClock {
+  if (race.status === "drafted") throw new ClockError("done");
+  if (race.status !== "drafting") throw httpError(`Draft is not open (status: ${race.status})`, 409);
+  if (race.draftClock) return race.draftClock as DraftClock;
+  let clock = newClock(race, race.draftOrder, 0, now);
+  for (let index = 0; index < race.currentPickIndex && clock.turn; index++) {
+    clock = applyPick(clock, { ...clock.turn, receivedAt: now, now });
   }
-  return order;
+  return clock;
 }
 
 export async function startDraft(
   { shuffle = cryptoShuffle }: { shuffle?: (ids: number[]) => number[] } = {}
 ): Promise<{ order: number[] }> {
-  const race = await getRace();
-  if (race.status !== "registration") {
-    throw httpError(`Draft cannot start (status: ${race.status})`, 409);
-  }
-  const db = getDb();
-  const playerRows = await db.select({ id: players.id }).from(players);
-  if (playerRows.length < 2) throw httpError("At least 2 players are needed to draft", 409);
-  const order = shuffle(playerRows.map((player) => player.id));
-  await db.update(races)
-    .set({ status: "drafting", draftOrder: order, currentPickIndex: 0 })
-    .where(eq(races.id, 1));
-  return { order };
+  return getDb().transaction(async tx => {
+    await tx.insert(races).values({ id: 1 }).onConflictDoNothing();
+    const race = await lockRace(tx);
+    if (race.status !== "registration") throw httpError(`Draft cannot start (status: ${race.status})`, 409);
+    const playerRows = await tx.select({ id: players.id }).from(players);
+    if (playerRows.length < 2) throw httpError("At least 2 players are needed to draft", 409);
+    const order = shuffle(playerRows.map(player => player.id));
+    const draftClock = newClock(race, order, race.draftBankSeconds, Date.now());
+    await tx.update(races).set({ status: "drafting", draftOrder: order, currentPickIndex: 0, draftClock })
+      .where(eq(races.id, 1));
+    return { order };
+  });
 }
 
 export async function makePick(
-  input: { actorPlayerId: number | "admin"; symbol: string },
+  input: { actorPlayerId: number | "admin"; symbol: string; receivedAt: number; turnSeq: number },
   { resolve = resolveTicker }: { resolve?: typeof resolveTicker } = {}
 ): Promise<{ pickIndex: number; symbol: string; playerId: number; done: boolean }> {
-  const pre = await getRace();
-  if (pre.status !== "drafting") {
-    throw httpError(`Draft is not open (status: ${pre.status})`, 409);
+  function recordPick(clock: DraftClock, receivedAt: number, now: number) {
+    if (!clock.turn) throw new ClockError("done");
+    const playerId = input.actorPlayerId === "admin" ? clock.turn.playerId : input.actorPlayerId;
+    return applyPick(clock, { playerId, seq: input.turnSeq, receivedAt, now });
   }
-  const preExpected = turnFor(readOrder(pre.draftOrder), pre.currentPickIndex);
-  if (input.actorPlayerId !== "admin" && input.actorPlayerId !== preExpected) {
-    throw httpError("Not your turn", 403);
-  }
+  const arrivalClock = pickingClock(await getRace(), input.receivedAt);
+  recordPick(arrivalClock, input.receivedAt, input.receivedAt);
 
   let resolved;
   try {
@@ -69,65 +88,52 @@ export async function makePick(
     throw httpError(error instanceof Error ? error.message : String(error), 400);
   }
 
-  const db = getDb();
-  const draftedAssets = await db
-    .select({ symbol: assets.symbol, name: assets.name, type: assets.type })
-    .from(positions)
-    .innerJoin(assets, eq(positions.assetId, assets.id))
-    .where(isNotNull(positions.pickIndex));
-  const taken = findDraftedIssuer(resolved, draftedAssets);
-  if (taken) {
-    const detail = taken.symbol === resolved.symbol
-      ? `${resolved.symbol} already drafted`
-      : `${resolved.name} already drafted as ${taken.symbol}`;
-    throw httpError(detail, 409);
-  }
-
-  await db.insert(assets).values({
-    symbol: resolved.symbol,
-    name: resolved.name,
-    type: resolved.type,
-    priceSource: "yahoo",
-    sourceId: resolved.symbol,
-    quoteCurrency: resolved.currency,
-  }).onConflictDoUpdate({
-    target: assets.symbol,
-    set: { name: resolved.name, type: resolved.type, quoteCurrency: resolved.currency },
+  return getDb().transaction(async tx => {
+    const race = await lockRace(tx);
+    const clock = pickingClock(race, input.receivedAt);
+    const draftedAssets = await tx.select({ symbol: assets.symbol, name: assets.name, type: assets.type })
+      .from(positions).innerJoin(assets, eq(positions.assetId, assets.id)).where(isNotNull(positions.pickIndex));
+    const shiftedStart = (clock.turn?.startedAt ?? 0) - (arrivalClock.turn?.startedAt ?? 0);
+    const nextClock = recordPick(clock, input.receivedAt + shiftedStart, Date.now());
+    const taken = findDraftedIssuer(resolved, draftedAssets);
+    if (taken) {
+      throw httpError(taken.symbol === resolved.symbol ? `${resolved.symbol} already drafted`
+        : `${resolved.name} already drafted as ${taken.symbol}`, 409);
+    }
+    const { symbol, name, type, currency: quoteCurrency } = resolved;
+    const [asset] = await tx.insert(assets).values({ symbol, name, type, priceSource: "yahoo", sourceId: symbol, quoteCurrency })
+      .onConflictDoUpdate({ target: assets.symbol, set: { name, type, quoteCurrency } }).returning({ id: assets.id });
+    const pickIndex = race.currentPickIndex;
+    const playerId = clock.turn!.playerId;
+    await tx.insert(positions).values({ playerId, assetId: asset.id, allocation: race.perPickAmount, pickIndex });
+    const done = nextClock.phase === "done";
+    const draftClock = nextClock.turn ? { ...nextClock, turn: { ...nextClock.turn, startedAt: Date.now() } } : nextClock;
+    await tx.update(races).set({ currentPickIndex: pickIndex + 1, draftClock, status: done ? "drafted" : "drafting" })
+      .where(eq(races.id, 1));
+    return { pickIndex, symbol, playerId, done };
   });
-  const [asset] = await db.select().from(assets).where(eq(assets.symbol, resolved.symbol)).limit(1);
-  if (!asset) throw new Error("Asset could not be saved");
+}
 
+export async function advanceDraft(now: number): Promise<Race> {
   const race = await getRace();
-  if (race.status !== "drafting") throw httpError(`Draft is not open (status: ${race.status})`, 409);
-  const order = readOrder(race.draftOrder);
-  const pickIndex = race.currentPickIndex;
-  const expected = turnFor(order, pickIndex);
-  if (input.actorPlayerId !== "admin" && input.actorPlayerId !== expected) {
-    throw httpError("Not your turn", 403);
-  }
+  if (race.status !== "drafting" || !race.draftClock) return race;
+  return getDb().transaction(async tx => {
+    const locked = await lockRace(tx);
+    if (locked.status !== "drafting" || !locked.draftClock) return locked;
+    const draftClock = advanceClock(locked.draftClock as DraftClock, now);
+    if (draftClock !== locked.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));
+    return { ...locked, draftClock };
+  });
+}
 
-  const [position] = await db.insert(positions).values({
-    playerId: expected,
-    assetId: asset.id,
-    allocation: race.perPickAmount,
-    pickIndex,
-  }).returning({ id: positions.id });
-
-  const nextIndex = pickIndex + 1;
-  const done = nextIndex >= order.length * race.picksPerPlayer;
-  const advanced = await db.update(races)
-    .set(done
-      ? { currentPickIndex: nextIndex, status: "drafted" }
-      : { currentPickIndex: nextIndex })
-    .where(and(
-      eq(races.id, 1),
-      eq(races.status, "drafting"),
-      eq(races.currentPickIndex, pickIndex),
-    ))
-    .returning({ id: races.id });
-  if (advanced.length === 0) {
-    if (position) await db.delete(positions).where(eq(positions.id, position.id));
-    throw httpError("Pick already recorded — refresh", 409);
-  }
-  return { pickIndex, symbol: resolved.symbol, playerId: expected, done };
+export async function setDraftPaused(paused: boolean) {
+  return getDb().transaction(async tx => {
+    const race = await lockRace(tx);
+    if (race.status !== "drafting") throw httpError(`Draft is not open (status: ${race.status})`, 409);
+    const now = Date.now();
+    const clock = pickingClock(race, now);
+    const draftClock = paused ? pauseClock(clock, now) : resumeClock(clock, now);
+    if (draftClock !== race.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));
+    return { paused: draftClock.pausedAt !== null };
+  });
 }

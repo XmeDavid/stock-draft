@@ -3,18 +3,20 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import CorporateActionsPanel from "@/components/CorporateActionsPanel";
-import DraftBoard, { type DraftState } from "@/components/DraftBoard";
+import DraftBoard, { receiveDraft, type DraftState } from "@/components/DraftBoard";
 import { formatEuropeanDateTime } from "@/lib/dateFormat";
 import { RESET_CONFIRMATION } from "@/lib/resetConfirmation";
 
 type Race = { name: string; currency: string; status: string; startedAt: string | null; endAt: string | null };
-type AdminRace = { inviteCode: string; picksPerPlayer: number };
+type AdminRace = { inviteCode: string; picksPerPlayer: number; draftBankSeconds: number; overtimeShotSeconds: number };
 type RaceSettings = {
   name: string;
   currency: string;
   endAt: string;
   startAt: string;
   picksPerPlayer: number;
+  bankMinutes: string;
+  overtimeSeconds: string;
 };
 
 function localDateTimeValue(iso: string | null): string {
@@ -37,7 +39,7 @@ export default function AdminConsole() {
   const [resetConfirmation, setResetConfirmation] = useState("");
   const [resetPassword, setResetPassword] = useState("");
   // Seeded from the race once loaded, then left alone so a refresh mid-edit
-  // (including the 5 s draft poll) can't overwrite what is being typed.
+  // (including the draft poll) can't overwrite what is being typed.
   const [settings, setSettings] = useState<RaceSettings | null>(null);
 
   // Every request funnels through here so a 401 (expired/absent cookie) always
@@ -67,7 +69,7 @@ export default function AdminConsole() {
   // `/api/draft` is the phase source of truth; `/api/standings` supplies public
   // race details, and the authenticated race endpoint supplies the invite code.
   const load = useCallback(() => Promise.all([
-    api<DraftState>("/api/draft"),
+    api<DraftState>("/api/draft").then(receiveDraft),
     api<{ race: Race }>("/api/standings"),
     api<AdminRace>("/api/admin/race"),
   ]).then(([d, s, adminRace]) => {
@@ -80,6 +82,8 @@ export default function AdminConsole() {
       endAt: localDateTimeValue(s.race.endAt),
       startAt: d.scheduledStartAt ? localDateTimeValue(d.scheduledStartAt) : "",
       picksPerPlayer: adminRace.picksPerPlayer,
+      bankMinutes: String(adminRace.draftBankSeconds / 60),
+      overtimeSeconds: String(adminRace.overtimeShotSeconds),
     });
   }), [api]);
 
@@ -91,7 +95,7 @@ export default function AdminConsole() {
   // polling once drafted so the auto-start flip to `running` is picked up.
   useEffect(() => {
     if (draft?.status !== "drafting" && draft?.status !== "drafted") return;
-    const t = setInterval(() => { load().catch(() => {}); }, 5000);
+    const t = setInterval(() => { load().catch(() => {}); }, 2000);
     return () => clearInterval(t);
   }, [draft?.status, load]);
 
@@ -111,10 +115,10 @@ export default function AdminConsole() {
     })();
   }
 
-  const onPick = useCallback(async (symbol: string) => {
+  const onPick = useCallback(async (symbol: string, turnSeq: number) => {
     setPickError("");
     try {
-      await post("/api/admin/draft/pick", { symbol });
+      await post("/api/admin/draft/pick", { symbol, turnSeq });
     } catch (e) {
       setPickError((e as Error).message);
     }
@@ -189,6 +193,8 @@ export default function AdminConsole() {
                       currency: settings.currency,
                       endAt: new Date(settings.endAt).toISOString(),
                       picksPerPlayer: settings.picksPerPlayer,
+                      draftBankSeconds: Math.round(Number(settings.bankMinutes) * 60),
+                      overtimeShotSeconds: Number(settings.overtimeSeconds),
                     }),
                   });
                   await post("/api/admin/schedule", {
@@ -225,6 +231,17 @@ export default function AdminConsole() {
                       picksPerPlayer: e.target.valueAsNumber,
                     })}
                   />
+                </label>
+                <label className="space-y-1 text-sm font-medium">
+                  <span>Time bank per player (minutes)</span>
+                  <input className={`${input} w-full`} type="number" min={0} max={60} step="any" required
+                    value={settings.bankMinutes} onChange={event => setSettings({ ...settings, bankMinutes: event.target.value })} />
+                  <small className="text-gray-500">0 for an untimed draft. Rounded to the nearest second.</small>
+                </label>
+                <label className="space-y-1 text-sm font-medium">
+                  <span>Overtime shot clock (seconds)</span>
+                  <input className={`${input} w-full`} type="number" min={10} max={600} step={1} required
+                    value={settings.overtimeSeconds} onChange={event => setSettings({ ...settings, overtimeSeconds: event.target.value })} />
                 </label>
                 <label className="space-y-1 text-sm font-medium">
                   <span>Automatic start <span className="font-normal text-gray-500">(optional)</span></span>
@@ -320,7 +337,14 @@ export default function AdminConsole() {
 
       {phase === "drafting" && (
         <section className="space-y-3">
-          <h2 className="text-lg font-semibold">Draft</h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">Draft</h2>
+            <button className={btn} disabled={busy} onClick={() => run(async () => {
+              const action = draft.clock?.paused ? "resume" : "pause";
+              await post(`/api/admin/draft/${action}`);
+              return action === "pause" ? "Draft paused." : "Draft resumed.";
+            })}>{draft.clock?.paused ? "Resume draft" : "Pause draft"}</button>
+          </div>
           <DraftBoard draft={draft} onPick={onPick} pickError={pickError} adminPick />
         </section>
       )}

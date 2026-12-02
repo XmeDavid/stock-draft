@@ -1,8 +1,9 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lt } from "drizzle-orm";
 import { assets, players, positions } from "@db/schema";
 import { getDb } from "@/lib/db";
-import { getRace } from "@/lib/race";
+import { advanceDraft } from "@/lib/draft";
+import { clockView, type DraftClock } from "@/lib/draftClock";
 import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
 import { turnFor } from "@/lib/draftOrder";
 import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   await advanceRaceClock();
-  const race = await getRace();
+  const race = await advanceDraft(Date.now());
   const db = getDb();
   const playerRows = await db
     .select({
@@ -30,11 +31,6 @@ export async function GET(req: NextRequest) {
   const raw = Array.isArray(race.draftOrder) ? race.draftOrder : [];
   const order = raw.map(Number).filter((id) => Number.isFinite(id));
 
-  const currentPlayerId =
-    race.status === "drafting" && order.length > 0
-      ? turnFor(order, race.currentPickIndex)
-      : null;
-
   const cookiePlayerId = playerIdFromCookie(req.cookies.get(PLAYER_COOKIE)?.value);
   const yourPlayerId = cookiePlayerId !== null && playerRows.some((player) => player.id === cookiePlayerId)
     ? cookiePlayerId
@@ -45,11 +41,14 @@ export async function GET(req: NextRequest) {
     .select({ position: positions, asset: assets })
     .from(positions)
     .innerJoin(assets, eq(positions.assetId, assets.id))
-    .where(isNotNull(positions.pickIndex))
+    .where(and(isNotNull(positions.pickIndex), race.status === "drafting" ? lt(positions.pickIndex, race.currentPickIndex) : undefined))
     .orderBy(asc(positions.pickIndex));
   const mvpPositions = positionRows.filter((row) => row.position.isMvp);
   const revealed = mvpRevealed(playerRows.length, positionRows.map((row) => row.position));
   const yourMvp = mvpPositions.find((row) => row.position.playerId === yourPlayerId);
+  const clock = race.draftClock ? clockView(race.draftClock as DraftClock, Date.now()) : null;
+  const currentPlayerId = race.status !== "drafting" ? null
+    : clock ? clock.currentPlayerId : order.length ? turnFor(order, race.currentPickIndex) : null;
 
   return NextResponse.json({
     raceName: race.name,
@@ -57,10 +56,11 @@ export async function GET(req: NextRequest) {
     status: race.status,
     roster: playerRows,
     order,
+    clock,
     currentPickIndex: race.currentPickIndex,
     currentPlayerId,
     yourPlayerId,
-    yourTurn: yourPlayerId !== null && yourPlayerId === currentPlayerId,
+    yourTurn: !clock?.paused && yourPlayerId !== null && yourPlayerId === currentPlayerId,
     picksPerPlayer: race.picksPerPlayer,
     perPickAmount: Number(race.perPickAmount),
     scheduledStartAt: race.scheduledStartAt?.toISOString() ?? null,

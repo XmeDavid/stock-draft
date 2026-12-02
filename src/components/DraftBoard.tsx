@@ -1,7 +1,9 @@
 "use client";
+import { useSyncExternalStore } from "react";
 import AssetLogo from "@/components/AssetLogo";
 import StockPicker from "@/components/StockPicker";
 import { formatEuropeanDateTime } from "@/lib/dateFormat";
+import type { ClockView } from "@/lib/draftClock";
 
 export type DraftPlayer = { id: number; name: string; username: string; strategy: string; color: string };
 export type DraftPick = {
@@ -20,6 +22,8 @@ export type DraftState = {
   status: string;
   roster: DraftPlayer[];
   order: number[];
+  clock: ClockView | null;
+  clockReceivedAt?: number;
   currentPickIndex: number;
   currentPlayerId: number | null;
   yourPlayerId: number | null;
@@ -39,11 +43,90 @@ export type DraftState = {
   picks: DraftPick[];
 };
 
+export function receiveDraft(draft: DraftState): DraftState {
+  return draft.clock ? { ...draft, clockReceivedAt: performance.now() } : draft;
+}
+
+let sampledAt = 0;
+function subscribeTime(notify: () => void) {
+  const tick = () => { sampledAt = performance.now(); notify(); };
+  tick();
+  const timer = window.setInterval(tick, 200);
+  return () => window.clearInterval(timer);
+}
+const readTime = () => sampledAt;
+const initialTime = () => 0;
+const noTimer = () => () => {};
+
+function duration(ms: number, used = false) {
+  const seconds = used ? Math.floor(ms / 1000) : Math.ceil(Math.max(0, ms) / 1000);
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function ClockBar({ draft, columns, currentPick }: { draft: DraftState; columns: DraftPlayer[]; currentPick: number }) {
+  const { clock, currentPlayerId } = draft;
+  const deadline = clock?.deadline ?? null;
+  const timed = deadline !== null;
+  const sampled = useSyncExternalStore(timed ? subscribeTime : noTimer, readTime, initialTime);
+  const elapsed = timed ? Math.max(0, sampled - (draft.clockReceivedAt ?? sampled)) : 0;
+  const turnRemaining = timed ? Math.max(0, deadline - (clock?.serverNow ?? 0)) : null;
+  const remaining = turnRemaining === null ? null : Math.max(0, turnRemaining - elapsed);
+  const playerById = new Map(columns.map(player => [player.id, player]));
+  const banks = new Map(clock?.players.map(player => [player.playerId, player]));
+  const queue = clock?.overtimeQueue ?? [];
+  const finished = clock?.players.filter(player => player.dropNumber !== null && player.picksMade === draft.picksPerPlayer) ?? [];
+
+  function badge(playerId: number) {
+    const player = playerById.get(playerId);
+    if (!player) return null;
+    const balance = banks.get(playerId);
+    const active = playerId === currentPlayerId;
+    let display: string | null = null;
+    if (balance?.dropNumber != null) {
+      const live = active && turnRemaining !== null ? Math.min(elapsed, turnRemaining) : 0;
+      display = `-${duration(balance.overtimeMs + live, true)}`;
+    } else if (balance?.bankMs != null) display = duration(balance.bankMs - (active ? elapsed : 0));
+    return (
+      <li key={playerId} className={`flex items-center gap-2 rounded-full border px-3 py-1 text-sm ${active
+        ? "border-white bg-white font-semibold text-gray-950" : "border-white/15 bg-white/5 text-gray-200"}`}>
+        <span className="h-2 w-2 rounded-full" style={{ background: player.color }} />
+        {player.name}{playerId === draft.yourPlayerId ? " (you)" : ""}
+        {display && <span className="font-mono tabular-nums">{display}</span>}
+      </li>
+    );
+  }
+
+  return (
+    <section aria-label="Draft clock" className="rounded-2xl bg-gradient-to-br from-gray-950 via-indigo-950 to-violet-950 p-5 text-white shadow-xl shadow-indigo-950/10">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.22em] text-indigo-300">{clock?.paused ? "Draft paused" : "On the clock"}</p>
+          <p className="mt-1 text-2xl font-black">{playerById.get(currentPlayerId ?? -1)?.name ?? "Draft complete"}</p>
+          <p className="mt-1 text-sm text-indigo-200">Pick {currentPick}/{draft.picksPerPlayer} · {draft.perPickAmount.toLocaleString()} {draft.currency}</p>
+        </div>
+        <p className="text-3xl font-black tabular-nums sm:text-4xl" role="timer" aria-label="Current turn time remaining">
+          {clock?.paused ? "Paused" : remaining === null ? "Untimed" : duration(remaining)}
+        </p>
+      </div>
+      <ul aria-label="Main time banks" className="mt-4 flex flex-wrap gap-2">
+        {columns.filter(player => banks.get(player.id)?.dropNumber == null).map(player => badge(player.id))}
+      </ul>
+      {(queue.length > 0 || finished.length > 0) && <div className="mt-4 border-t border-white/15 pt-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">Overtime</h3>
+        <ol className="mt-2 flex flex-wrap gap-2">{queue.map(badge)}</ol>
+        {finished.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-indigo-200">
+          Finished <ul className="flex flex-wrap gap-2">{finished.map(player => badge(player.playerId))}</ul>
+        </div>}
+      </div>}
+    </section>
+  );
+}
+
 export default function DraftBoard({
   draft, onPick, onChooseMvp, onChooseMvpForPlayer, pickError, mvpError, adminPick = false, adminMvp = false,
 }: {
   draft: DraftState;
-  onPick: (symbol: string) => void | Promise<void>;
+  onPick: (symbol: string, turnSeq: number) => void | Promise<void>;
   onChooseMvp?: (symbol: string) => void | Promise<void>;
   onChooseMvpForPlayer?: (playerId: number, symbol: string) => void | Promise<void>;
   pickError?: string;
@@ -57,11 +140,11 @@ export default function DraftBoard({
 
   const byId = new Map(roster.map((p) => [p.id, p]));
   const currentPlayer = draft.currentPlayerId === null ? undefined : byId.get(draft.currentPlayerId);
-  const canPick = adminPick ? status === "drafting" && currentPlayer !== undefined : draft.yourTurn;
+  const canPick = !draft.clock?.paused && (adminPick ? status === "drafting" && currentPlayer !== undefined : draft.yourTurn);
   const columns = order.map((id) => byId.get(id)).filter((p): p is DraftPlayer => p !== undefined);
-  const byPickIndex = new Map(picks.map((p) => [p.pickIndex, p]));
-  const n = order.length;
-  const round = n > 0 ? Math.floor(draft.currentPickIndex / n) + 1 : 0;
+  const byPlayer = new Map(columns.map(player => [player.id, [] as DraftPick[]]));
+  for (const pick of [...picks].sort((left, right) => left.pickIndex - right.pickIndex)) byPlayer.get(pick.playerId)?.push(pick);
+  const turnSeq = draft.clock?.turnSeq ?? draft.currentPickIndex + 1;
 
   return (
     <div className="space-y-5">
@@ -77,34 +160,7 @@ export default function DraftBoard({
       )}
 
       {status === "drafting" && (
-        <div className="rounded-2xl bg-gradient-to-br from-gray-950 via-indigo-950 to-violet-950 p-5 text-white shadow-xl shadow-indigo-950/10">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.22em] text-indigo-300">On the clock</p>
-              <p className="mt-1 text-2xl font-black">{currentPlayer?.name ?? "Draft complete"}</p>
-            </div>
-            <p className="rounded-full bg-white/10 px-3 py-1.5 text-xs text-indigo-100">
-              Round {round}/{picksPerPlayer} · {draft.perPickAmount.toLocaleString()} {draft.currency}
-            </p>
-          </div>
-          <ul className="mt-4 flex flex-wrap gap-2">
-            {columns.map((p) => {
-              const active = p.id === draft.currentPlayerId;
-              return (
-                <li key={p.id}
-                  className={`flex items-center gap-2 rounded-full border px-3 py-1 text-sm ${
-                    active
-                      ? "border-white bg-white font-semibold text-gray-950"
-                      : "border-white/15 bg-white/5 text-gray-300"
-                  }`}>
-                  <span className="h-2 w-2 rounded-full" style={{ background: p.color }} />
-                  {p.name}
-                  {p.id === draft.yourPlayerId && <span className="text-xs opacity-70">(you)</span>}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        <ClockBar draft={draft} columns={columns} currentPick={(byPlayer.get(draft.currentPlayerId ?? -1)?.length ?? 0) + 1} />
       )}
 
       <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900/80">
@@ -112,7 +168,7 @@ export default function DraftBoard({
           <thead>
             <tr>
               <th className="border-b border-gray-200 p-2 text-left font-normal text-gray-500 dark:border-gray-700">
-                Round
+                Pick
               </th>
               {columns.map((p) => (
                 <th key={p.id}
@@ -126,10 +182,10 @@ export default function DraftBoard({
             {Array.from({ length: picksPerPlayer }, (_, r) => (
               <tr key={r}>
                 <td className="border-b border-gray-100 p-2 text-gray-500 dark:border-gray-800">{r + 1}</td>
-                {columns.map((p, c) => {
-                  const pickIndex = r * n + (r % 2 === 0 ? c : n - 1 - c);
-                  const pick = byPickIndex.get(pickIndex);
-                  const isCurrent = status === "drafting" && pickIndex === draft.currentPickIndex;
+                {columns.map((p) => {
+                  const playerPicks = byPlayer.get(p.id)!;
+                  const pick = playerPicks[r];
+                  const isCurrent = status === "drafting" && p.id === draft.currentPlayerId && r === playerPicks.length;
                   return (
                     <td key={p.id}
                       className={`border-b border-gray-100 p-3 dark:border-gray-800 ${
@@ -160,9 +216,9 @@ export default function DraftBoard({
 
       {canPick && (
         <StockPicker
-          key={`${draft.currentPickIndex}-${currentPlayer?.id ?? "player"}`}
+          key={turnSeq}
           label={adminPick ? `Pick for ${currentPlayer?.name}` : "Your pick — find an asset"}
-          onConfirm={onPick}
+          onConfirm={symbol => onPick(symbol, turnSeq)}
           error={pickError}
         />
       )}

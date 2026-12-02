@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   await advanceRaceClock();
-  const race = await advanceDraft(Date.now());
+  const { race, now } = await advanceDraft();
   const db = getDb();
   const playerRows = await db
     .select({
@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
   const mvpPositions = positionRows.filter((row) => row.position.isMvp);
   const revealed = mvpRevealed(playerRows.length, positionRows.map((row) => row.position));
   const yourMvp = mvpPositions.find((row) => row.position.playerId === yourPlayerId);
-  const clock = race.draftClock ? clockView(race.draftClock as DraftClock, Date.now()) : null;
+  const clock = race.draftClock ? clockView(race.draftClock as DraftClock, now) : null;
   const currentPlayerId = race.status !== "drafting" ? null
     : clock ? clock.currentPlayerId : order.length ? turnFor(order, race.currentPickIndex) : null;
 

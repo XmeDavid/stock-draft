@@ -117,7 +117,12 @@ const fakeDb = {
         };
         return {
           onConflictDoNothing: () => thenable(() => insert(true)),
-          onConflictDoUpdate: () => thenable(() => insert(true)),
+          onConflictDoUpdate: ({ set }: { set: Row }) => thenable(() => {
+            const existing = table === snapshots && rowsOf(table).find(row => row.playerId === value.playerId
+              && (row.date as Date).getTime() === (value.date as Date).getTime());
+            if (existing) Object.assign(existing, set);
+            else insert(true);
+          }),
           ...thenable(() => insert(false)),
         };
       },
@@ -269,6 +274,30 @@ describe("a corporate action follows a short without converting it into a long",
     const breakdown = rowsOf(snapshots).find(row => row.playerId === 10)?.breakdown;
     expect(breakdown).toEqual(expect.arrayContaining([expect.objectContaining({ positionId: 1, side: "short", value: -250, price: 1, priceBasis: "cash" })]));
     expect((await refreshed())[0].value).toBe(-250);
+  });
+
+  it("keeps both opening identities on a same-day refresh and attributes the short despite an unreadable log", async () => {
+    const { runSnapshot } = await import("@/lib/snapshot");
+    const { GET: standings } = await import("@/app/api/standings/route");
+    const now = new Date("2027-02-15T18:00:00Z");
+    await runSnapshot({ now });
+    await executeCorporateAction({ kind: "stock", symbol: "ACME", acquirerSymbol: "BUYER", ratio: 1 });
+    rowsOf(assets).find(asset => asset.symbol === "__CORP_ACTIONS__")!.name = "unreadable";
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await runSnapshot({ now });
+      expect(rowsOf(snapshots)).toHaveLength(2);
+      for (const row of rowsOf(snapshots)) {
+        expect(row.breakdown).toEqual(expect.arrayContaining([expect.objectContaining({ draftedAssetId: 5 })]));
+      }
+      const response = await standings(new NextRequest("http://localhost/api/standings?refresh=1"));
+      const { players } = await response.json() as { players: { positions: { positionId: number; shortedBy: string[] }[] }[] };
+      const holdings = players.flatMap(player => player.positions);
+      expect(holdings.find(position => position.positionId === 3)?.shortedBy).toEqual(["Ada"]);
+      expect(holdings.find(position => position.positionId === 2)?.shortedBy).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 });
 

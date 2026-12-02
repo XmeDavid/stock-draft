@@ -172,7 +172,11 @@ export async function GET(req: NextRequest) {
     capturedAt: snapshot.capturedAt,
     breakdown: (snapshot.breakdown ?? []) as SnapshotHistory["breakdown"],
   }));
-  const targets = shortTargets(book, actionLog?.lineageByPosition);
+  const openings = new Map<number, unknown>();
+  if (hasShorts) for (const snapshot of snapshots) {
+    if (!openings.has(snapshot.playerId)) openings.set(snapshot.playerId, snapshot.breakdown);
+  }
+  const targets = shortTargets(book, actionLog?.lineageByPosition, openings);
   const playerNames = new Map(players.map((player) => [player.id, player.name]));
 
   const latestSnapshotByPlayer = new Map<number, (typeof snapshots)[number]>();

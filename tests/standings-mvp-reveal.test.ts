@@ -236,8 +236,10 @@ describe("shared reveal rule", () => {
   it("shows the drafted and current tickers on a renamed short reveal card", async () => {
     mocks.status = "running";
     const { getOpeningBreakdowns } = await import("@/lib/data");
-    vi.mocked(getOpeningBreakdowns).mockResolvedValueOnce([{ playerId: 1,
-      breakdown: [{ positionId: 5, assetId: 88, side: "short", symbol: "OLD" }] }]);
+    vi.mocked(getOpeningBreakdowns).mockResolvedValueOnce([
+      { playerId: 1, breakdown: [{ positionId: 5, assetId: 88, side: "short", symbol: "OLD" }] },
+      { playerId: 2, breakdown: [{ positionId: 3, assetId: 88, symbol: "OLD" }] },
+    ]);
     const draft = await (await getDraft(new NextRequest("http://localhost/api/draft"))).json();
     expect(draft.shorts[0]).toEqual({ playerId: 1, targetPlayerId: 2, symbol: "OLD", currentSymbol: "RIVAL" });
     expect(renderToStaticMarkup(createElement(ShortPanel, { draft })).replace(/<[^>]+>/g, ""))

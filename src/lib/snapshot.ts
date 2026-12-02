@@ -5,7 +5,7 @@ import { getPlayersWithPositions, type PlayerWithPositions } from "@/lib/data";
 import { getRace } from "@/lib/race";
 import { getPrices, sourceKey, type PriceAsset, type PriceResult } from "@/lib/prices";
 import { portfolioValue } from "@/lib/valuation";
-import { openingSymbol } from "@/lib/shortTargets";
+import { openingRow } from "@/lib/shortTargets";
 import {
   CorruptActionLogError,
   buildSnapshotRow,
@@ -65,6 +65,7 @@ function buildRows(
   history: SnapshotHistory[],
   log: ActionLog | null,
 ) {
+  const hasShorts = playerRows.some(player => player.positions.some(position => position.side === "short"));
   return playerRows.map((player) => {
     const opening = history.find((snapshot) => snapshot.playerId === player.id);
     const rows: SnapshotValuationRow[] = player.positions.map((position) => {
@@ -92,8 +93,15 @@ function buildRows(
         }),
         corporateActionSignal: mappingHint(position.asset.symbol, mergerMappings) !== null,
       });
-      const draftedSymbol = position.side === "short" && openingSymbol(opening?.breakdown, position, log?.lineageByPosition[key]);
-      return draftedSymbol && draftedSymbol !== row.symbol ? { ...row, draftedSymbol } : row;
+      if (!hasShorts) return row;
+      const lineage = log?.lineageByPosition[key];
+      const first = openingRow(opening?.breakdown, position, lineage);
+      const draftedAssetId = lineage?.[0] ?? first?.draftedAssetId ?? first?.assetId;
+      const draftedSymbol = position.side === "short" && (first?.draftedSymbol ?? first?.symbol);
+      return { ...row,
+        ...(draftedAssetId !== undefined && draftedAssetId !== row.assetId ? { draftedAssetId } : {}),
+        ...(draftedSymbol && draftedSymbol !== row.symbol ? { draftedSymbol } : {}),
+      };
     });
     return {
       playerId: player.id,

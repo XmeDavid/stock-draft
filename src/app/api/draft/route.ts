@@ -6,7 +6,7 @@ import { getRace } from "@/lib/race";
 import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
 import { turnFor } from "@/lib/draftOrder";
 import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
-import { isAdminRequest, mvpRevealed } from "@/lib/mvpReveal";
+import { isAdminRequest, isDraftedMvp, lockedRosterIds, mvpRevealed } from "@/lib/mvpReveal";
 import { privateResponseHeaders } from "@/lib/privateResponse";
 import { logoUrlForSymbol } from "@/lib/logos";
 import { matchupThrough, matchupWeek } from "@/lib/gamification";
@@ -51,11 +51,13 @@ export async function GET(req: NextRequest) {
     .orderBy(asc(positions.pickIndex));
   const picks = positionRows.filter(({ position }) => position.pickIndex !== null && position.side !== "short");
   const book = positionRows.map(({ position }) => position);
-  const mvpPositions = picks.filter((row) => row.position.isMvp);
+  const mvpPositions = picks.filter(({ position }) => isDraftedMvp(position));
+  const mvpPlayerIds = lockedRosterIds(playerRows, mvpPositions.map(({ position }) => position.playerId));
   const revealed = mvpRevealed(race.status, playerRows.map((player) => player.id), book);
   const lineage = (race.status === "running" || race.status === "finished") && book.some((row) => row.side === "short")
     ? (await readActionLogOrReport("draft"))?.lineageByPosition : undefined;
   const shorts = shortTargets(book, lineage);
+  const shortPlayerIds = lockedRosterIds(playerRows, shorts.map(({ short }) => short.playerId));
   const symbols = new Map(positionRows.map(({ position, asset }) => [position.id, asset.symbol]));
   const yourMvp = mvpPositions.find((row) => row.position.playerId === yourPlayerId);
 
@@ -75,12 +77,12 @@ export async function GET(req: NextRequest) {
     endAt: race.endAt?.toISOString() ?? null,
     daysRemaining: daysRemaining(race.endAt),
     matchupWeek: race.startedAt ? matchupWeek(race.startedAt, matchupThrough(race.finishedAt, race.endAt)) : null,
-    mvpLockedCount: mvpPositions.length,
-    mvpPlayerIds: isAdmin ? mvpPositions.map((row) => row.position.playerId) : [],
+    mvpLockedCount: mvpPlayerIds.length,
+    mvpPlayerIds: isAdmin ? mvpPlayerIds : [],
     mvpRevealed: revealed,
     yourMvpSymbol: yourMvp?.asset.symbol ?? null,
-    shortLockedCount: shorts.length,
-    shortPlayerIds: isAdmin ? shorts.map(({ short }) => short.playerId) : [],
+    shortLockedCount: shortPlayerIds.length,
+    shortPlayerIds: isAdmin ? shortPlayerIds : [],
     yourShortSymbol: positionRows.find(({ position }) => position.side === "short" && position.playerId === yourPlayerId)?.asset.symbol ?? null,
     shorts: shorts.filter(({ short }) => revealed || isAdmin || short.playerId === yourPlayerId)
       .map(({ short, target }) => ({ playerId: short.playerId, targetPlayerId: target?.playerId ?? null,

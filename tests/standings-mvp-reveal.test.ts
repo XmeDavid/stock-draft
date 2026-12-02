@@ -11,7 +11,7 @@ import ShortPanel from "@/components/ShortPanel";
 import { clearQuoteCaches } from "@/lib/quoteCache";
 
 const mocks = vi.hoisted(() => ({ status: "drafted", graceLockedMvp: false, shorts: 1, scheduled: false,
-  snapshotAllocation: 1000 as number | undefined }));
+  snapshotAllocation: 1000 as number | undefined, duplicateLocks: false }));
 
 vi.mock("@/lib/raceClock", async (importOriginal) => {
   const clock = await importOriginal<typeof import("@/lib/raceClock")>();
@@ -68,7 +68,8 @@ function roster() {
     assetId: 99, allocation, quantity: allocation, startPrice: 1, pickIndex: null,
     asset: { ...ada.asset, id: 99, symbol: "CASH", type: "cash", priceSource: "none", sourceId: "" } });
   return [
-    { id: 1, name: "Ada", strategy: "", color: "#000", positions: [ada, pick(2, 1, "ZETA", false), ...(mocks.shorts >= 1 ? [short(5, 1, grace)] : [cash(1, 8000)])] },
+    { id: 1, name: "Ada", strategy: "", color: "#000", positions: [ada, pick(2, 1, "ZETA", false), ...(mocks.shorts >= 1 ? [short(5, 1, grace)] : [cash(1, 8000)]),
+      ...(mocks.duplicateLocks ? [pick(30, 1, "DG", true), pick(31, 99, "OUT", true), short(32, 1, grace), short(33, 99, grace)] : [])] },
     { id: 2, name: "Grace", strategy: "", color: "#111", positions: [grace, ...(mocks.shorts === 2 ? [short(6, 2, ada)] : mocks.shorts === 0 ? [cash(2, 9000)] : [])] },
   ];
 }
@@ -132,7 +133,7 @@ async function standings(cookie?: string): Promise<{ raw: string; body: Body }> 
 beforeEach(() => {
   clearQuoteCaches();
   process.env.SESSION_SECRET = "test-secret";
-  Object.assign(mocks, { graceLockedMvp: false, status: "drafted", shorts: 1, scheduled: false, snapshotAllocation: 1000 });
+  Object.assign(mocks, { graceLockedMvp: false, status: "drafted", shorts: 1, scheduled: false, snapshotAllocation: 1000, duplicateLocks: false });
 });
 
 it("serves the drafted race when a scheduled start receives a zero entry quote", async () => {
@@ -214,6 +215,14 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
 });
 
 describe("shared reveal rule", () => {
+  it("counts only unique roster players in draft and standings lock progress", async () => {
+    mocks.duplicateLocks = true;
+    const cookie = `${SESSION_COOKIE}=${signSession("test-secret")}`;
+    const draft = await (await getDraft(new NextRequest("http://localhost/api/draft", { headers: { cookie } }))).json();
+    expect(draft).toMatchObject({ shortLockedCount: 1, mvpLockedCount: 1, mvpRevealed: false,
+      shortPlayerIds: [1], mvpPlayerIds: [1] });
+    expect((await standings()).body).toMatchObject({ shortLockedCount: 1 });
+  });
   it("counts distinct participants, not rows, and never hides a running or finished race", () => {
     const book = () => roster().flatMap((player) => player.positions);
     expect(mvpRevealed("drafted", [], [])).toBe(false);

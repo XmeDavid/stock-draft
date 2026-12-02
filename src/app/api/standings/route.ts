@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { privateResponseHeaders } from "@/lib/privateResponse";
-import { mvpRevealed, selectionVisibility } from "@/lib/mvpReveal";
+import { lockedRosterIds, mvpRevealed, selectionVisibility } from "@/lib/mvpReveal";
 import { shortTargets } from "@/lib/shortTargets";
 import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
 import { getRace } from "@/lib/race";
@@ -433,7 +433,7 @@ export async function GET(req: NextRequest) {
 
 
   return NextResponse.json({
-    shortLockedCount: targets.length,
+    shortLockedCount: lockedRosterIds(players, targets.map(({ short }) => short.playerId)).length,
     race: {
       name: race.name,
       currency: race.currency,

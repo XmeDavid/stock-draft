@@ -7,6 +7,11 @@ export function isDraftedMvp(position: { isMvp: boolean; pickIndex: number | nul
   return position.side === "long" && position.pickIndex !== null && position.isMvp;
 }
 
+export function lockedRosterIds(roster: { id: number }[], locks: number[]): number[] {
+  const rosterIds = new Set(roster.map(({ id }) => id));
+  return [...new Set(locks.filter((id) => rosterIds.has(id)))];
+}
+
 export function mvpRevealed(
   status: string,
   playerIds: number[],

@@ -39,7 +39,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const PRICE_CACHE_KEY = "standings:prices";
 const PRICE_CACHE_TTL_MS = 5 * 60_000;
 
 type BreakdownRow = {
@@ -108,10 +107,11 @@ export async function GET(req: NextRequest) {
   let pricesAsOf: Date | null = null;
   if (race.status === "running") {
     const forceRefresh = new URL(req.url).searchParams.get("refresh") === "1";
+    const priceCacheKey = `standings:prices:${race.startedAt?.getTime()}:${race.currency}`;
     // The cache is keyed by the action revision: quotes cached before a split or deal are never reused after it.
     const cached = forceRefresh
       ? null
-      : readQuoteCache<Map<string, PriceResult>>(PRICE_CACHE_KEY, actionLog?.revision ?? -1, PRICE_CACHE_TTL_MS);
+      : readQuoteCache<Map<string, PriceResult>>(priceCacheKey, actionLog?.revision ?? -1, PRICE_CACHE_TTL_MS);
     if (cached) {
       prices = cached.value;
       pricesAsOf = new Date(cached.at);
@@ -145,7 +145,7 @@ export async function GET(req: NextRequest) {
       const revision = actionLog?.revision ?? null;
       const expected = fetchedAt === null ? null : fetchedAt + (ownSplit ? 1 : 0);
       if (reconciled && revision === expected) {
-        pricesAsOf = new Date(writeQuoteCache(PRICE_CACHE_KEY, revision ?? -1, prices));
+        pricesAsOf = new Date(writeQuoteCache(priceCacheKey, revision ?? -1, prices));
       } else {
         // Another request committed an action while these quotes were in flight. They may
         // predate it (a split), so requote the reloaded book and leave the cache to the next request.

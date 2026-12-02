@@ -85,7 +85,8 @@ export function buildWeeklyMatchups(
   players: MatchupPlayer[],
   points: SnapshotPoint[],
   startedAt: Date,
-  through: Date
+  through: Date,
+  hasShorts = true,
 ): WeeklyMatchup[] {
   const seasonStart = new Date(`${startedAt.toISOString().slice(0, 10)}T00:00:00.000Z`);
   const currentWeek = matchupWeek(startedAt, through);
@@ -108,7 +109,7 @@ export function buildWeeklyMatchups(
           const time = point.date.getTime();
           return time >= start && time < end;
         });
-        if (rows.length < 2 || rows[0].totalValue <= 0) return null;
+        if (rows.length < 2 || (hasShorts && rows[0].totalValue <= 0)) return null;
         return ((rows.at(-1)!.totalValue - rows[0].totalValue) / rows[0].totalValue) * 100;
       };
       const returnA = returnFor(playerA.id);

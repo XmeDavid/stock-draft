@@ -129,7 +129,7 @@ export type AssetPatch = {
 export type CorporatePlan = {
   summary: string;
   positionPatches: PositionPatch[];
-  assetPatch: AssetPatch | null;
+  assetPatches: AssetPatch[];
 };
 
 export class CorporateActionError extends Error {}
@@ -470,7 +470,7 @@ export type SnapshotValuationRow = {
   price: number;
   value: number;
   allocation: number;
-  side: string;
+  side?: "short";
   isMvp: boolean;
   pricingStatus: ResolvedQuote["pricingStatus"];
   possibleCorporateAction: boolean;
@@ -508,7 +508,7 @@ export function buildSnapshotRow(input: {
     price: quote.price,
     value: valued.value,
     allocation: input.allocation,
-    side: input.side ?? "long",
+    ...(input.side === "short" ? { side: input.side } : {}),
     isMvp: input.isMvp,
     pricingStatus: quote.pricingStatus,
     possibleCorporateAction: quote.possibleCorporateAction,
@@ -689,7 +689,7 @@ export function planSplit(
   return {
     summary: `Split ${label} ${ratio}-for-1 effective ${isoDay(date)} across ${applicable.length} position(s)`
       + (skipped > 0 ? `; ${skipped} position(s) already reflected it` : ""),
-    assetPatch: null,
+    assetPatches: [],
     positionPatches: applicable.map((holding) => {
       const adjusted = applyRatio(holding.quantity, holding.startPrice, ratio);
       return unchangedPatch(holding, adjusted.quantity, adjusted.startPrice, { effectiveAt: date, splitRecord: record });
@@ -705,23 +705,31 @@ export function planCashBuyout(
   options: { effectiveAt?: number } = {},
 ): CorporatePlan {
   assertRatio(cashPerShare);
-  const matches = holdingsForSymbol(holdings, symbol);
-  const listing = requireListing(listings, matches[0].assetId);
+  const hasShorts = holdings.some(holding => holding.side === "short");
+  const key = symbol.trim().toUpperCase();
+  const listing = hasShorts ? listings.find(item => item.symbol.toUpperCase() === key)
+    : requireListing(listings, holdingsForSymbol(holdings, symbol)[0].assetId);
+  if (!listing) throw new CorporateActionError(`No drafted position uses ${key}`);
   if (isCashListing(listing)) {
     throw new CorporateActionError(`${listing.symbol} is already cash`);
   }
+  const affected = hasShorts && listing.sourceId ? listings.filter(item => !isCashListing(item)
+    && item.priceSource === listing.priceSource && item.sourceId === listing.sourceId) : [listing];
+  const assetIds = new Set(affected.map(item => item.id));
+  const matches = holdings.filter(holding => assetIds.has(holding.assetId));
+  if (!matches.length) throw new CorporateActionError(`No drafted position uses ${key}`);
   const effectiveAt = options.effectiveAt ?? nowSeconds();
   return {
-    summary: `Cash buyout of ${listing.symbol} at ${cashPerShare} per share${siblingNote(holdings, listing)}`,
-    assetPatch: {
-      assetId: listing.id,
-      symbol: listing.symbol,
-      name: listing.name.includes("(cash buyout)") ? listing.name : `${listing.name} (cash buyout)`,
+    summary: `Cash buyout of ${listing.symbol} at ${cashPerShare} per share${hasShorts ? "" : siblingNote(holdings, listing)}`,
+    assetPatches: affected.map(item => ({
+      assetId: item.id,
+      symbol: item.symbol,
+      name: item.name.includes("(cash buyout)") ? item.name : `${item.name} (cash buyout)`,
       type: "cash",
       priceSource: "none",
       sourceId: "",
-      quoteCurrency: listing.quoteCurrency,
-    },
+      quoteCurrency: item.quoteCurrency,
+    })),
     positionPatches: matches.map((holding) => {
       const adjusted = applyRatio(holding.quantity, holding.startPrice, cashPerShare);
       return unchangedPatch(holding, adjusted.quantity, adjusted.startPrice, { effectiveAt });
@@ -779,7 +787,7 @@ export function planStockConversion(
     const quoteCurrency = input.quoteCurrency?.trim().toUpperCase() || sourceListing.quoteCurrency;
     return {
       summary: `Convert ${from} into ${acquirerSymbol} at ${input.ratio} share(s) per share`,
-      assetPatch: {
+      assetPatches: [{
         assetId: sourceListing.id,
         symbol: acquirerSymbol,
         name,
@@ -787,7 +795,7 @@ export function planStockConversion(
         priceSource: "yahoo",
         sourceId: acquirerSymbol,
         quoteCurrency,
-      },
+      }],
       positionPatches: adjustedHoldings.map(({ holding, quantity, startPrice }) =>
         unchangedPatch(holding, quantity, startPrice, { splitsAfter, effectiveAt })
       ),
@@ -830,7 +838,7 @@ export function planStockConversion(
   return {
     summary: `Convert ${from} into existing ${acquirerSymbol} at ${input.ratio} share(s) per share`
       + (separate > 0 ? `; ${separate} pick(s) whose player already held ${acquirerSymbol} moved to ${successor}` : ""),
-    assetPatch: null,
+    assetPatches: [],
     positionPatches,
   };
 }
@@ -869,7 +877,7 @@ export function planEdit(
   }
   return {
     summary: `Edit ${holding.symbol} for ${holding.playerName}`,
-    assetPatch: null,
+    assetPatches: [],
     positionPatches: [{
       ...unchangedPatch(holding, quantity, startPrice),
       allocation,

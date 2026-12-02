@@ -163,6 +163,7 @@ export async function GET(req: NextRequest) {
   // Same reveal rule as /api/draft. Until then the public response carries no
   // MVP flag and no leveraged value from which the pick could be inferred.
   const book = players.flatMap((player) => player.positions);
+  const hasShorts = book.some(position => position.side === "short");
   const canSee = selectionVisibility(req, mvpRevealed(race.status, players.map((player) => player.id), book));
   const showLeagueHistory = players.length > 0 && players.every((player) => canSee(player.id));
   const snapshots = snapshotRows.map(({ snapshot }) => snapshot).filter((snapshot) => canSee(snapshot.playerId));
@@ -171,7 +172,11 @@ export async function GET(req: NextRequest) {
     capturedAt: snapshot.capturedAt,
     breakdown: (snapshot.breakdown ?? []) as SnapshotHistory["breakdown"],
   }));
-  const targets = shortTargets(book, actionLog?.lineageByPosition);
+  const openings = new Map<number, unknown>();
+  if (hasShorts) for (const snapshot of snapshots) {
+    if (!openings.has(snapshot.playerId)) openings.set(snapshot.playerId, snapshot.breakdown);
+  }
+  const targets = shortTargets(book, actionLog?.lineageByPosition, openings);
   const playerNames = new Map(players.map((player) => [player.id, player.name]));
 
   const latestSnapshotByPlayer = new Map<number, (typeof snapshots)[number]>();
@@ -190,7 +195,7 @@ export async function GET(req: NextRequest) {
         const key = String(position.id);
         const assetIds = historicalAssetIds(position.assetId, actionLog?.lineageByPosition[key]);
         const live = prices.get(sourceKey(position.asset as PriceAsset));
-        const final = findBreakdownRow(finalBreakdown, assetIds, position.id, position.side);
+        const final = findBreakdownRow(finalBreakdown, assetIds, hasShorts ? position.id : undefined, position.side);
         const startPrice = Number(position.startPrice ?? 0);
         let currentPrice = startPrice;
         let pricingStatus: "live" | "unpriced" = "live";
@@ -245,10 +250,12 @@ export async function GET(req: NextRequest) {
         return {
           positionId: position.id,
           assetId: position.assetId,
-          side: position.side ?? "long",
-          pickIndex: position.pickIndex,
-          shortedBy: targets.filter(({ short, target }) => target?.id === position.id && canSee(short.playerId))
-            .map(({ short }) => playerNames.get(short.playerId)!),
+          ...(hasShorts ? {
+            side: position.side ?? "long",
+            pickIndex: position.pickIndex,
+            shortedBy: targets.filter(({ short, target }) => target?.id === position.id && canSee(short.playerId))
+              .map(({ short }) => playerNames.get(short.playerId)!),
+          } : {}),
           symbol: position.asset.symbol,
           name: position.asset.name,
           type: position.asset.type,
@@ -306,13 +313,15 @@ export async function GET(req: NextRequest) {
     const rank = currentRanks.get(player.id)!;
     const priorRank = priorRanks.get(player.id) ?? rank;
     const rankMovement = priorRank - rank;
-    const draftedPicks = player.positions.filter((position) => position.side !== "short" && position.pickIndex !== null);
+    const draftedPicks = player.positions.filter((position) => hasShorts
+      ? position.side !== "short" && position.pickIndex !== null : position.type !== "cash");
+    const achievementPicks = hasShorts ? draftedPicks : player.positions;
     const sortedPicks = [...draftedPicks].sort((a, b) => b.gainPct - a.gainPct);
     const achievements: string[] = [];
     if (rank === 1) achievements.push("Current Leader");
     if (player.gainPct >= 10) achievements.push("10% Club");
-    if (draftedPicks.length > 0 && draftedPicks.every((position) => position.gainPct >= 0)) achievements.push("Green Screen");
-    if (draftedPicks.some((position) => position.marketGainPct >= 100)) achievements.push("Moonshot");
+    if (achievementPicks.length > 0 && achievementPicks.every((position) => position.gainPct >= 0)) achievements.push("Green Screen");
+    if (achievementPicks.some((position) => position.marketGainPct >= 100)) achievements.push("Moonshot");
     if ((leaderDays.get(player.id) ?? 0) >= 10) achievements.push("Front Runner");
     if (rankMovement >= 2) achievements.push("Big Climber");
     if (player.positions.some((position) => position.isMvp && position.gainPct >= 25)) achievements.push("Captain's Call");
@@ -328,7 +337,7 @@ export async function GET(req: NextRequest) {
           const point = findBreakdownRow(
             breakdown,
             historicalAssetIds(position.assetId, actionLog?.lineageByPosition[String(position.positionId)]),
-            position.positionId, position.side,
+            hasShorts ? position.positionId : undefined, position.side,
           );
           const allocation = position.side === "short" ? point?.allocation ?? position.allocation : position.allocation;
           row[profileSeriesKey(position)] = point
@@ -368,7 +377,7 @@ export async function GET(req: NextRequest) {
         enrichedPlayers.map(({ id, name }) => ({ id, name })),
         points,
         race.startedAt,
-        through
+        through, hasShorts
       )
     : [];
   const matchupTable = enrichedPlayers.map((player) => {
@@ -390,7 +399,7 @@ export async function GET(req: NextRequest) {
   if (race.status === "finished" && enrichedPlayers.length > 0) {
     const champion = enrichedPlayers[0];
     awards.push({ title: "Portfolio Champion", player: champion.name, detail: formatPct(champion.gainPct) });
-    const everyPick = enrichedPlayers.flatMap((player) => player.positions.filter((position) => position.side !== "short" && position.pickIndex !== null)
+    const everyPick = enrichedPlayers.flatMap((player) => player.positions.filter((position) => !hasShorts || (position.side !== "short" && position.pickIndex !== null))
       .map((position) => ({ player, position })));
     const best = [...everyPick].sort((a, b) => b.position.gainPct - a.position.gainPct)[0];
     const worst = [...everyPick].sort((a, b) => a.position.gainPct - b.position.gainPct)[0];
@@ -404,7 +413,7 @@ export async function GET(req: NextRequest) {
     const returnsByPlayer = new Map<number, number[]>();
     for (const player of enrichedPlayers) {
       const values = snapshots.filter((snapshot) => snapshot.playerId === player.id).map((snapshot) => Number(snapshot.totalValue));
-      const returns = values.slice(1).flatMap((value, index) => values[index] > 0 ? [percentGain(value, values[index])] : []);
+      const returns = values.slice(1).flatMap((value, index) => !hasShorts || values[index] > 0 ? [percentGain(value, values[index])] : []);
       returnsByPlayer.set(player.id, returns);
     }
     const consistent = [...enrichedPlayers]
@@ -433,7 +442,7 @@ export async function GET(req: NextRequest) {
 
 
   return NextResponse.json({
-    shortLockedCount: lockedRosterIds(players, targets.map(({ short }) => short.playerId)).length,
+    ...(hasShorts ? { shortLockedCount: lockedRosterIds(players, targets.map(({ short }) => short.playerId)).length } : {}),
     race: {
       name: race.name,
       currency: race.currency,

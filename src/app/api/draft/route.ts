@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
   const [actionLog, openings] = startedWithShorts ? await Promise.all([readActionLogOrReport("draft"), getOpeningBreakdowns()]) : [null, []];
   const lineage = actionLog?.lineageByPosition;
   const openingByPlayer = new Map(openings.map(({ playerId, breakdown }) => [playerId, breakdown]));
-  const shorts = shortTargets(book, lineage);
+  const shorts = shortTargets(book, lineage, openingByPlayer);
   const shortPlayerIds = lockedRosterIds(playerRows, shorts.map(({ short }) => short.playerId));
   const symbols = new Map(positionRows.map(({ position, asset }) => [position.id,
     asset.priceSource === "yahoo" && asset.symbol.includes("~") ? asset.sourceId : asset.symbol]));

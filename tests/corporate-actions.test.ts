@@ -117,7 +117,7 @@ describe("stock-for-stock conversion", () => {
       now,
     });
 
-    expect(plan.assetPatch).toMatchObject({
+    expect(plan.assetPatches[0]).toMatchObject({
       assetId: 5,
       symbol: "BUYER",
       name: "Buyer Inc",
@@ -143,7 +143,7 @@ describe("cash buyout", () => {
     const plan = planCashBuyout([drafted], [listing()], "ACME", 150);
     const patch = plan.positionPatches[0];
 
-    expect(plan.assetPatch).toMatchObject({
+    expect(plan.assetPatches[0]).toMatchObject({
       symbol: "ACME",
       type: "cash",
       priceSource: "none",
@@ -227,7 +227,7 @@ describe("acquirer already held by another player", () => {
       now,
     });
 
-    expect(plan.assetPatch).toBeNull();
+    expect(plan.assetPatches).toEqual([]);
     expect(plan.positionPatches).toHaveLength(1);
     expect(plan.positionPatches[0]).toMatchObject({
       positionId: 1,
@@ -260,7 +260,7 @@ describe("acquirer already held by another player", () => {
       { symbol: "ACME", acquirerSymbol: "BUYER", ratio: 0.5, now },
     );
 
-    expect(plan.assetPatch).toBeNull();
+    expect(plan.assetPatches).toEqual([]);
     const ada = plan.positionPatches.find((patch) => patch.positionId === 1)!;
     expect(ada).toMatchObject({ quantity: 5, startPrice: 200, previousAssetId: 5 });
     expect(ada.successorAsset).toEqual({

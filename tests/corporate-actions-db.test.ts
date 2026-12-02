@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableColumns } from "drizzle-orm";
-import { assets, players, positions, races } from "@db/schema";
+import { assets, players, positions, races, snapshots } from "@db/schema";
+import { NextRequest } from "next/server";
 import {
   AlreadyAppliedError,
   CorruptActionLogError,
@@ -26,10 +27,13 @@ vi.mock("drizzle-orm", async (importOriginal) => ({
   eq: (column: unknown, value: unknown) => ({ column, value }),
 }));
 vi.mock("@/lib/race", () => ({
-  getRace: async () => ({ status: "running", startedAt: new Date("2026-07-01T09:00:00Z"), currency: "USD" }),
+  getRace: async () => ({ status: "running", startingCapital: 1000, startedAt: new Date("2026-07-01T09:00:00Z"), currency: "USD" }),
 }));
+vi.mock("@/lib/raceClock", async (original) => ({ ...await original<typeof import("@/lib/raceClock")>(), advanceRaceClock: async () => {} }));
 vi.mock("@/lib/mergerMap", () => ({ mergerMappings: mocks.mappings }));
-vi.mock("@/lib/prices", () => ({
+vi.mock("@/lib/prices", async (original) => ({
+  ...await original<typeof import("@/lib/prices")>(),
+  getPrices: async () => new Map([["yahoo:BUYER", { price: 80 }], ["none:", { price: 80 }]]),
   fetchYahooSplitEvents: vi.fn(async () => []),
   resolveTicker: vi.fn(async () => {
     throw new Error("offline");
@@ -81,6 +85,7 @@ const fakeDb = {
         const run = () => rowsOf(table).filter((row) => matches(row, table, condition)).map((row) => {
           if (!selection) return { ...row };
           return Object.fromEntries(Object.entries(selection).map(([key, column]) => {
+            if ([positions, assets, players, snapshots].some(table => column === table)) return [key, joined(column, table, row)];
             const owner = (column as { table: unknown }).table;
             return [key, joined(owner, table, row)[columnKey(owner, column)]];
           }));
@@ -112,7 +117,12 @@ const fakeDb = {
         };
         return {
           onConflictDoNothing: () => thenable(() => insert(true)),
-          onConflictDoUpdate: () => thenable(() => insert(true)),
+          onConflictDoUpdate: ({ set }: { set: Row }) => thenable(() => {
+            const existing = table === snapshots && rowsOf(table).find(row => row.playerId === value.playerId
+              && (row.date as Date).getTime() === (value.date as Date).getTime());
+            if (existing) Object.assign(existing, set);
+            else insert(true);
+          }),
           ...thenable(() => insert(false)),
         };
       },
@@ -241,9 +251,64 @@ describe("a corporate action follows a short without converting it into a long",
         .toMatchObject({ price: 1, value: expected, side: "short" });
     }
   });
+
+  it("settles the synthetic short at -250 on a forced refresh and a later snapshot", async () => {
+    rowsOf(players).push({ id: 12, name: "Lin" });
+    rowsOf(positions).push(position(4, 12, 5, { side: "short", pickIndex: null }));
+    await executeCorporateAction({ kind: "stock", symbol: "ACME", acquirerSymbol: "BUYER", ratio: 1 });
+    const { GET: standings } = await import("@/app/api/standings/route");
+    const refreshed = async () => {
+      const response = await standings(new NextRequest("http://localhost/api/standings?refresh=1"));
+      const body = await response.json() as { players: { positions: { positionId: number; value: number }[] }[] };
+      return body.players.flatMap(player => player.positions).sort((left, right) => left.positionId - right.positionId);
+    };
+    expect((await refreshed())[0]).toMatchObject({ symbol: "BUYER~ACME", value: 200 });
+    mocks.mappings.push({ kind: "cash", from: "BUYER", cashPerShare: 125 });
+    const settled = await refreshed();
+    expect(settled.map(row => row.value)).toEqual([-250, 1250, 1250, -250]);
+    expect(settled[0]).toMatchObject({ side: "short", quantity: 1250, allocation: 1000, startPrice: 0.8, priceBasis: "cash" });
+    expect(await applyConfiguredMappings()).toEqual([]);
+    expect(storedLog().revision).toBe(2);
+    const { runSnapshot } = await import("@/lib/snapshot");
+    expect(await runSnapshot({ now: new Date("2027-02-15T18:00:00Z") })).toMatchObject({ recorded: 3 });
+    const breakdown = rowsOf(snapshots).find(row => row.playerId === 10)?.breakdown;
+    expect(breakdown).toEqual(expect.arrayContaining([expect.objectContaining({ positionId: 1, side: "short", value: -250, price: 1, priceBasis: "cash" })]));
+    expect((await refreshed())[0].value).toBe(-250);
+  });
+
+  it("keeps both opening identities on a same-day refresh and attributes the short despite an unreadable log", async () => {
+    const { runSnapshot } = await import("@/lib/snapshot");
+    const { GET: standings } = await import("@/app/api/standings/route");
+    const now = new Date("2027-02-15T18:00:00Z");
+    await runSnapshot({ now });
+    await executeCorporateAction({ kind: "stock", symbol: "ACME", acquirerSymbol: "BUYER", ratio: 1 });
+    rowsOf(assets).find(asset => asset.symbol === "__CORP_ACTIONS__")!.name = "unreadable";
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await runSnapshot({ now });
+      expect(rowsOf(snapshots)).toHaveLength(2);
+      for (const row of rowsOf(snapshots)) {
+        expect(row.breakdown).toEqual(expect.arrayContaining([expect.objectContaining({ draftedAssetId: 5 })]));
+      }
+      const response = await standings(new NextRequest("http://localhost/api/standings?refresh=1"));
+      const { players } = await response.json() as { players: { positions: { positionId: number; shortedBy: string[] }[] }[] };
+      const holdings = players.flatMap(player => player.positions);
+      expect(holdings.find(position => position.positionId === 3)?.shortedBy).toEqual(["Ada"]);
+      expect(holdings.find(position => position.positionId === 2)?.shortedBy).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
 });
 
 describe("fix 3: conversion when the player already holds the acquirer", () => {
+  it("leaves the sibling trading on a legacy long-only buyout until the admin applies its separate action", async () => {
+    await executeCorporateAction({ kind: "stock", symbol: "ACME", acquirerSymbol: "BUYER", ratio: 1 });
+    const { summary } = await executeCorporateAction({ kind: "cash", symbol: "BUYER", cashPerShare: 125 });
+    expect(summary).toContain("Record the same action for BUYER~ACME too");
+    expect(positionRow(1)).toMatchObject({ quantity: 10, startPrice: 100 });
+    expect(positionRow(2)).toMatchObject({ quantity: 1250, startPrice: 0.8 });
+  });
   it("moves the converted pick onto a separate successor row", async () => {
     const { summary } = await executeCorporateAction({ kind: "stock", symbol: "ACME", acquirerSymbol: "BUYER", ratio: 0.5 });
 

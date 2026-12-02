@@ -190,6 +190,7 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
     }
   }));
 
+  const hasShorts = playerRows.some(player => player.positions.some(position => position.side === "short"));
   const players: IntradayPlayer[] = playerRows.map((player) => ({
     id: player.id,
     positions: player.positions.map((position) => {
@@ -214,7 +215,7 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
         allocation: position.allocation,
         isMvp: position.isMvp,
         side: position.side,
-        fallbackPrice: known ?? position.startPrice ?? 0,
+        fallbackPrice: !hasShorts && position.asset.priceSource === "none" ? 1 : known ?? position.startPrice ?? 0,
         ...(effectiveAt === undefined ? {} : { effectiveAtMs: effectiveAt * 1000 }),
       };
     }),

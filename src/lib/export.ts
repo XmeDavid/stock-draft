@@ -11,6 +11,7 @@ export type ExportData = {
 
 export function buildWorkbook(data: ExportData): Buffer {
   const wb = XLSX.utils.book_new();
+  const showSide = data.positions.some(position => position.side === "short");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(
     data.players.map((p, i) => ({
       Rank: i + 1, Player: p.name, Strategy: p.strategy,
@@ -24,7 +25,7 @@ export function buildWorkbook(data: ExportData): Buffer {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(
     data.positions.map((p) => ({
       Player: p.playerName, Symbol: p.symbol, Asset: p.assetName,
-      Side: p.side ?? "long",
+      ...(showSide ? { Side: p.side ?? "long" } : {}),
       MVP: p.isMvp ? "yes" : "",
       [`Allocation (${data.currency})`]: p.allocation, Quantity: p.quantity,
       [`Start price (${data.currency})`]: p.startPrice,

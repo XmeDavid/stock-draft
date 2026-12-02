@@ -76,7 +76,7 @@ export async function startRace(
         price: number;
         allocation: number;
         isMvp: boolean;
-        side: string;
+        side?: "short";
       }[] = [];
       let allocated = 0;
       for (const position of player.positions) {
@@ -94,7 +94,7 @@ export async function startRace(
           price,
           allocation: position.allocation,
           isMvp: position.isMvp,
-          side: position.side,
+          ...(position.side === "short" ? { side: position.side } : {}),
         });
       }
 
@@ -114,7 +114,6 @@ export async function startRace(
           price: 1,
           allocation: remainder,
           isMvp: false,
-          side: "long",
         });
       }
 

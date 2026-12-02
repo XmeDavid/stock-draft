@@ -34,11 +34,9 @@ export function positionValue(
   side = "long",
 ): number {
   const marketValue = quantity * price;
-  if (allocation !== undefined && Math.abs(marketValue - allocation) < 1e-9) {
-    return side === "short" ? 0 : allocation;
-  }
   if (side === "short") {
     if (allocation === undefined) throw new Error("Short notional is required");
+    if (Math.abs(marketValue - allocation) < 1e-9) return 0;
     return Math.min(allocation, Math.max(-allocation, allocation - marketValue));
   }
   if (!isMvp || allocation === undefined) return marketValue;

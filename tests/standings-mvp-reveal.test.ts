@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { emptyActionLog } from "@/lib/corporateActions";
 import { mvpRevealed } from "@/lib/mvpReveal";
@@ -185,6 +186,18 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
       .toEqual([[0, 0, 0, 0], [6, 60, 0, 0], [4, 40, 0, 0]]);
   });
 
+  it("returns master's exact running standings JSON including history when forced to refresh a long-only book", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-02T18:00:00Z"));
+      Object.assign(mocks, { status: "running", shorts: 0, graceLockedMvp: true });
+      const raw = await (await GET(new NextRequest("http://localhost/api/standings?refresh=1"))).text();
+      expect(createHash("sha256").update(raw).digest("hex")).toBe("56c970b168231dac1790407fd9690d6ae2f7b968a3acae7aeb076dbccbc3be7a");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([[500, 30], [undefined, 15]])("uses the archived short allocation %s for historical returns", async (allocation, gain) => {
     mocks.status = "running";
     mocks.snapshotAllocation = allocation;
@@ -223,8 +236,10 @@ describe("shared reveal rule", () => {
   it("shows the drafted and current tickers on a renamed short reveal card", async () => {
     mocks.status = "running";
     const { getOpeningBreakdowns } = await import("@/lib/data");
-    vi.mocked(getOpeningBreakdowns).mockResolvedValueOnce([{ playerId: 1,
-      breakdown: [{ positionId: 5, assetId: 88, side: "short", symbol: "OLD" }] }]);
+    vi.mocked(getOpeningBreakdowns).mockResolvedValueOnce([
+      { playerId: 1, breakdown: [{ positionId: 5, assetId: 88, side: "short", symbol: "OLD" }] },
+      { playerId: 2, breakdown: [{ positionId: 3, assetId: 88, symbol: "OLD" }] },
+    ]);
     const draft = await (await getDraft(new NextRequest("http://localhost/api/draft"))).json();
     expect(draft.shorts[0]).toEqual({ playerId: 1, targetPlayerId: 2, symbol: "OLD", currentSymbol: "RIVAL" });
     expect(renderToStaticMarkup(createElement(ShortPanel, { draft })).replace(/<[^>]+>/g, ""))

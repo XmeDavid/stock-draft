@@ -7,9 +7,9 @@ import { profileSeriesKey } from "@/lib/profileHistory";
 type Position = {
   positionId: number;
   assetId: number;
-  side: string;
-  pickIndex: number | null;
-  shortedBy: string[];
+  side?: string;
+  pickIndex?: number | null;
+  shortedBy?: string[];
   symbol: string;
   name: string;
   logoUrl: string;
@@ -148,7 +148,7 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
               </div>
               <ProfileChart
                 history={p.profileHistory}
-                symbols={p.positions.filter((position) => position.pickIndex !== null || position.side === "short").map(profileSeriesKey)}
+                symbols={p.positions.filter((position) => position.pickIndex === undefined ? position.symbol !== "CASH" : position.pickIndex !== null || position.side === "short").map(profileSeriesKey)}
                 playerColor={p.color}
               />
               <div className="overflow-x-auto border-t border-gray-200 dark:border-gray-800">
@@ -177,7 +177,7 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
                               <strong className="font-mono">{pos.isMvp && <span className="mr-1 text-amber-500" title="MVP — profit and loss count 2×">★</span>}{pos.symbol}</strong>
                               {pos.side === "short" && <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-xs font-bold text-rose-900">SHORT</span>}
                               <span className="block max-w-56 truncate text-xs text-gray-500">{pos.name}</span>
-                              {pos.shortedBy.length > 0 && <span className="block text-xs text-rose-700 dark:text-rose-300">Shorted by {pos.shortedBy.join(", ")}</span>}
+                              {!!pos.shortedBy?.length && <span className="block text-xs text-rose-700 dark:text-rose-300">Shorted by {pos.shortedBy.join(", ")}</span>}
                               {pos.pricingStatus === "unpriced" && (
                                 <span className="block max-w-56 text-xs font-semibold text-amber-600">
                                   {pos.possibleCorporateAction ? "Possible corporate action" : "Quote unavailable"}

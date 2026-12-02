@@ -35,4 +35,3 @@ export function selectionVisibility(req: RequestCookies, revealed: boolean) {
   const viewer = playerIdFromCookie(req.cookies.get(PLAYER_COOKIE)?.value);
   return (playerId: number) => showAll || playerId === viewer;
 }
-

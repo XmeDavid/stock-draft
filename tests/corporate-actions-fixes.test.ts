@@ -117,9 +117,10 @@ describe("fix 2: merger-map splits have a stable id and apply once", () => {
 });
 
 describe("fix 3: successor rows", () => {
-  it("converts a short that only holds a sibling of the mapped ticker", () => {
+  it.each([true, false])("converts a short that only holds a sibling of the mapped ticker (canonical listing: %s)", canonical => {
     const sibling = holding({ side: "short", assetId: 12, symbol: "BLUE~AMBER", sourceId: "BLUE" });
-    const listings = [listing({ symbol: "BLUE", sourceId: "BLUE" }), listing({ ...sibling, id: 12 })];
+    const listings = [listing({ ...sibling, id: 12 })];
+    if (canonical) listings.push(listing({ symbol: "BLUE", sourceId: "BLUE" }));
     const plan = planFromMapping([sibling], listings, { from: "BLUE", kind: "stock", acquirer: "PURPLE", ratio: 2 }, now);
     expect(plan.positionPatches).toMatchObject([{ positionId: 1, quantity: 20, startPrice: 50 }]);
   });

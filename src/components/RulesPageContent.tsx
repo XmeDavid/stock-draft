@@ -45,7 +45,14 @@ export default function RulesPageContent() {
           Could not load the current race rules: {error}
         </p>
       ) : config ? (
-        <GameRules {...config} open onOpenChange={() => {}} />
+        <>
+          <GameRules {...config} open onOpenChange={() => {}} />
+          <section className="rounded-xl border border-indigo-200 p-4 text-sm dark:border-indigo-900">
+            <h2 className="font-bold">How overtime works</h2>
+            <p className="mt-2">The player who has used the least overtime picks next. Ties favor whoever ran out of bank last, then seat order. Once your turn starts, it is yours until you pick or hit the shot clock.</p>
+            <p className="mt-2">The default shot clock is 90 seconds. If it expires, you make no pick and the full shot counts toward your overtime. If only you remain, you get another turn. The admin can change the time limits before the draft, pause it, or pick for you.</p>
+          </section>
+        </>
       ) : (
         <p className="p-8 text-center text-gray-500">Loading the rules…</p>
       )}

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { count } from "drizzle-orm";
 import { players } from "@db/schema";
 import { getDb } from "@/lib/db";
-import { assertPhase } from "@/lib/race";
+import { assertPhase, lockRegistration } from "@/lib/race";
 import { hashPassword } from "@/lib/password";
 import { signToken } from "@/lib/session";
 import { PLAYER_COOKIE } from "@/lib/playerSession";
@@ -41,15 +41,14 @@ export async function POST(req: Request) {
     }
 
     const displayName = typeof name === "string" && name.trim() ? name.trim() : user;
-    const db = getDb();
-    const [{ value: playerCount }] = await db.select({ value: count() }).from(players);
-    const color = PALETTE[playerCount % PALETTE.length];
-    const [player] = await db.insert(players).values({
-      name: displayName,
-      username: user,
-      passwordHash: hashPassword(password),
-      color,
-    }).returning();
+    const passwordHash = hashPassword(password);
+    const [player] = await getDb().transaction(async tx => {
+      const locked = await lockRegistration(tx);
+      if (!locked.inviteCode || inviteCode !== locked.inviteCode) throw Object.assign(new Error("Invalid invite code"), { status: 403 });
+      const [{ value: playerCount }] = await tx.select({ value: count() }).from(players);
+      return tx.insert(players).values({ name: displayName, username: user, passwordHash,
+        color: PALETTE[playerCount % PALETTE.length] }).returning();
+    });
     if (!player) throw new Error("Player could not be created");
 
     const res = NextResponse.json(

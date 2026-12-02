@@ -1,5 +1,5 @@
 "use client";
-import { useEffect } from "react";
+import { useCallback } from "react";
 import AssetLogo from "@/components/AssetLogo";
 import type { DraftPick, DraftPlayer } from "@/components/DraftBoard";
 
@@ -12,7 +12,8 @@ export default function PickReveal({
   player?: DraftPlayer;
   onDone: () => void;
 }) {
-  useEffect(() => {
+  const attachDialog = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
     const timer = window.setTimeout(onDone, 3200);
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") onDone();
@@ -22,10 +23,11 @@ export default function PickReveal({
       window.clearTimeout(timer);
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [onDone, pick.pickIndex]);
+  }, [onDone]);
 
   return (
     <div
+      ref={attachDialog}
       className="pick-reveal fixed inset-0 z-50 grid place-items-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"

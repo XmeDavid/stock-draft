@@ -42,6 +42,8 @@ type YahooChartResult = {
   events?: { splits?: Record<string, unknown> };
 };
 
+export class InvalidTickerError extends Error {}
+
 function yahooChartPath(ticker: string): string {
   // Tickers contain "=" ("GC=F", "EURUSD=X"), which is legal in a URL path
   // segment — keep it literal while escaping anything else unsafe.
@@ -58,7 +60,11 @@ async function readYahooError(res: Response): Promise<string> {
 async function yahooChart(ticker: string, query: string): Promise<YahooChartResult> {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${yahooChartPath(ticker)}?${query}`;
   const res = await fetch(url, fetchOptions());
-  if (!res.ok) throw new Error(`yahoo ${ticker}: HTTP ${res.status}${await readYahooError(res)}`);
+  if (!res.ok) {
+    const message = `yahoo ${ticker}: HTTP ${res.status}${await readYahooError(res)}`;
+    if ([400, 404, 422].includes(res.status)) throw new InvalidTickerError(message);
+    throw new Error(message);
+  }
   const data = await res.json() as { chart?: { result?: YahooChartResult[] } };
   return data?.chart?.result?.[0] ?? {};
 }

@@ -27,6 +27,10 @@ export default function GameRules({
       body: `The order is randomized, then snakes back and forth. You make ${picksPerPlayer} picks worth ${money(perPickAmount)} each, for ${money(startingCapital)} of virtual starting capital.`,
     },
     {
+      title: "Share one time bank across your picks",
+      body: "In a timed draft, only the player on the clock spends time. The default bank is 10 minutes for all your picks. If it runs out, you miss that pick and skip your remaining snake turns. You finish your portfolio in overtime after the on-time players. An untimed draft uses the ordinary snake throughout.",
+    },
+    {
       title: "Every pick is unique",
       body: "Choose stocks, ETFs, or crypto available through Yahoo Finance. Once a company or asset has been drafted, nobody else can take the same or an alternate listing.",
     },

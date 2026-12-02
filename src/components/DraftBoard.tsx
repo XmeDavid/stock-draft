@@ -2,6 +2,7 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import AssetLogo from "@/components/AssetLogo";
 import StockPicker from "@/components/StockPicker";
+import ShortPanel, { type LockShort } from "@/components/ShortPanel";
 import { formatEuropeanDateTime } from "@/lib/dateFormat";
 import type { ClockView } from "@/lib/draftClock";
 
@@ -41,6 +42,10 @@ export type DraftState = {
   mvpPlayerIds: number[];
   mvpRevealed: boolean;
   yourMvpSymbol: string | null;
+  shortLockedCount: number;
+  shortPlayerIds: number[];
+  yourShortSymbol: string | null;
+  shorts: { playerId: number; targetPlayerId: number | null; symbol: string; currentSymbol?: string }[];
   picks: DraftPick[];
 };
 
@@ -158,9 +163,10 @@ function ClockBar({ draft, columns, currentPick, remaining }: {
 }
 
 export default function DraftBoard({
-  draft, onPick, onChooseMvp, onChooseMvpForPlayer, pickError, mvpError, adminPick = false, adminMvp = false,
+  draft, onPick, onChooseMvp, onChooseMvpForPlayer, onChooseShort, pickError, mvpError, adminPick = false, adminMvp = false,
 }: {
   draft: DraftState;
+  onChooseShort?: LockShort;
   onPick: (symbol: string, turnSeq: number, playerId: number) => void | Promise<void>;
   onChooseMvp?: (symbol: string) => void | Promise<void>;
   onChooseMvpForPlayer?: (playerId: number, symbol: string) => void | Promise<void>;
@@ -353,6 +359,7 @@ export default function DraftBoard({
           )}
         </section>
       )}
+      {status === "drafted" && <ShortPanel draft={draft} onLock={onChooseShort} admin={adminMvp} />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { percentGain, positionValue } from "@/lib/valuation";
+import { percentGain, positionGainPct, positionValue } from "@/lib/valuation";
 
 /**
  * Sentinel asset row (no position, so it never appears in standings) that
@@ -84,6 +84,7 @@ export type Holding = {
   quantity: number;
   startPrice: number;
   allocation: number;
+  side?: string;
   isMvp: boolean;
 };
 
@@ -441,16 +442,19 @@ export function resolvePositionQuote(input: {
 }
 
 export function valuePosition(
-  input: { quantity: number; allocation: number; isMvp: boolean; startPrice: number; type: string },
+  input: { quantity: number; allocation: number; isMvp: boolean; startPrice: number; type: string; side?: string },
   quote: ResolvedQuote,
 ) {
-  const value = positionValue(input.quantity, quote.price, input.allocation, input.isMvp);
+  const scoreAt = (price: number) => input.side === "short" && !input.startPrice ? 0 :
+    positionValue(input.quantity, price, input.allocation, input.isMvp, input.side);
+  const value = scoreAt(quote.price);
   return {
     value,
     marketGainPct: input.startPrice > 0 ? percentGain(quote.price, input.startPrice) : 0,
-    gainPct: input.allocation > 0 ? percentGain(value, input.allocation) : 0,
-    todayGainPct: quote.previousClose && quote.previousClose > 0
-      ? percentGain(quote.price, quote.previousClose)
+    gainPct: positionGainPct(value, input.allocation, input.side),
+    todayGainPct: quote.previousClose !== undefined && Number.isFinite(quote.previousClose) && (input.side === "short" || quote.previousClose > 0)
+      ? input.side === "short" ? positionGainPct(value - scoreAt(quote.previousClose), input.allocation, "short")
+        : percentGain(quote.price, quote.previousClose)
       : input.type === "cash" || quote.priceBasis === "cash"
         ? 0
         : null,
@@ -466,6 +470,7 @@ export type SnapshotValuationRow = {
   price: number;
   value: number;
   allocation: number;
+  side: string;
   isMvp: boolean;
   pricingStatus: ResolvedQuote["pricingStatus"];
   possibleCorporateAction: boolean;
@@ -478,6 +483,7 @@ export function buildSnapshotRow(input: {
   symbol: string;
   quantity: number;
   allocation: number;
+  side?: string;
   isMvp: boolean;
   startPrice: number;
   priceSource: string;
@@ -502,6 +508,7 @@ export function buildSnapshotRow(input: {
     price: quote.price,
     value: valued.value,
     allocation: input.allocation,
+    side: input.side ?? "long",
     isMvp: input.isMvp,
     pricingStatus: quote.pricingStatus,
     possibleCorporateAction: quote.possibleCorporateAction,
@@ -513,15 +520,19 @@ export function historicalAssetIds(assetId: number, lineage: number[] | undefine
   return [...new Set([assetId, ...(lineage ?? [])])];
 }
 
-export function findBreakdownRow<T extends { assetId: number }>(rows: T[], assetIds: number[]): T | undefined {
+export function findBreakdownRow<T extends { assetId: number; positionId?: number; side?: string }>(
+  rows: T[], assetIds: number[], positionId?: number, side = "long",
+): T | undefined {
   const ids = new Set(assetIds);
-  return rows.find((row) => ids.has(row.assetId));
+  return rows.find((row) => positionId !== undefined && row.positionId === positionId)
+    ?? rows.find((row) => (positionId === undefined || row.positionId === undefined) &&
+      (row.side ?? "long") === side && ids.has(row.assetId));
 }
 
 export type SnapshotHistory = {
   playerId: number;
   capturedAt?: Date;
-  breakdown: { positionId?: number; assetId: number; price: number; quantity?: number }[];
+  breakdown: { positionId?: number; assetId: number; price: number; quantity?: number; side?: string }[];
 };
 
 /**
@@ -542,16 +553,13 @@ export function normalizedFallbackPrice(row: PriceBasisInput, currentQuantity: n
  */
 export function lastKnownPriceFor(
   snapshots: SnapshotHistory[],
-  position: { playerId: number; positionId: number; assetIds: number[]; quantity: number; effectiveAt?: number },
+  position: { playerId: number; positionId: number; assetIds: number[]; quantity: number; effectiveAt?: number; side?: string },
 ): number | null {
-  const ids = new Set(position.assetIds);
   for (let index = snapshots.length - 1; index >= 0; index--) {
     const snapshot = snapshots[index];
     if (snapshot.playerId !== position.playerId) continue;
-    const row = snapshot.breakdown.find((item) =>
-      Number.isFinite(item.price)
-      && (item.positionId === undefined ? ids.has(item.assetId) : item.positionId === position.positionId)
-    );
+    const row = findBreakdownRow(snapshot.breakdown.filter((item) => Number.isFinite(item.price)),
+      position.assetIds, position.positionId, position.side);
     if (!row) continue;
     const scaled = normalizedFallbackPrice(row, position.quantity);
     if (scaled !== null) return scaled;

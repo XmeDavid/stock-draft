@@ -4,7 +4,8 @@ import { emptyActionLog } from "@/lib/corporateActions";
 import { clearQuoteCaches } from "@/lib/quoteCache";
 
 // One shared book. `getPrices` can simulate another request splitting ACME 2-for-1 while its quotes are in flight.
-const state = vi.hoisted(() => ({ quantity: 10, revision: 0, price: 100, splitDuringFetch: false, fetches: 0 }));
+const state = vi.hoisted(() => ({ quantity: 10, revision: 0, price: 100, splitDuringFetch: false, fetches: 0,
+  startedAt: "2026-07-01T09:00:00Z", currency: "USD" }));
 
 vi.mock("@/lib/raceClock", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/raceClock")>(),
@@ -13,10 +14,10 @@ vi.mock("@/lib/raceClock", async (importOriginal) => ({
 vi.mock("@/lib/race", () => ({
   getRace: async () => ({
     name: "Race",
-    currency: "USD",
+    currency: state.currency,
     startingCapital: 1000,
     status: "running",
-    startedAt: new Date("2026-07-01T09:00:00Z"),
+    startedAt: new Date(state.startedAt),
     endAt: new Date("2026-12-31T00:00:00Z"),
     finishedAt: null,
   }),
@@ -73,10 +74,19 @@ async function acme(): Promise<{ quantity: number; currentPrice: number; value: 
 
 beforeEach(() => {
   clearQuoteCaches();
-  Object.assign(state, { quantity: 10, revision: 0, price: 100, splitDuringFetch: false, fetches: 0 });
+  Object.assign(state, { quantity: 10, revision: 0, price: 100, splitDuringFetch: false, fetches: 0,
+    startedAt: "2026-07-01T09:00:00Z", currency: "USD" });
 });
 
 describe("standings quote cache across a concurrent split", () => {
+  it.each(["startedAt", "currency"] as const)("does not reuse a prior race quote after %s changes", async (field) => {
+    expect((await acme()).currentPrice).toBe(100);
+    state[field] = field === "startedAt" ? "2027-07-01T09:00:00Z" : "EUR";
+    state.price = 75;
+    expect((await acme()).currentPrice).toBe(75);
+    expect((await acme()).currentPrice).toBe(75);
+    expect(state.fetches).toBe(2);
+  });
   it("never values or caches pre-split quotes against the post-split share count", async () => {
     state.splitDuringFetch = true;
 

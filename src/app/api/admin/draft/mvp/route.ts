@@ -3,7 +3,8 @@ import { chooseMvp } from "@/lib/mvp";
 
 export async function POST(req: Request) {
   try {
-    const { playerId, symbol } = await req.json() as { playerId?: unknown; symbol?: unknown };
+    const body = await req.json().catch(() => null) as { playerId?: unknown; symbol?: unknown } | null;
+    const { playerId, symbol } = body ?? {};
     if (!Number.isInteger(playerId) || typeof symbol !== "string") {
       return NextResponse.json({ error: "playerId and symbol are required" }, { status: 400 });
     }

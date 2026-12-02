@@ -7,6 +7,7 @@ import StandingsSection from "@/components/StandingsSection";
 import DraftBoard, { useDraftFeed, type DraftState } from "@/components/DraftBoard";
 import GameRules from "@/components/GameRules";
 import PickReveal from "@/components/PickReveal";
+import ShortPanel from "@/components/ShortPanel";
 import SeasonPanels from "@/components/SeasonPanels";
 import {
   formatEuropeanDate,
@@ -179,6 +180,13 @@ export default function Home() {
     await loadDraft().catch(() => {});
   }
 
+  async function onChooseShort(_playerId: number, symbol: string) {
+    const response = await fetch("/api/draft/short", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol }) });
+    if (!response.ok) throw new Error((await response.json()).error ?? "Could not lock your short");
+    await loadDraft();
+  }
+
   async function saveStrategy(e: React.FormEvent) {
     e.preventDefault();
     setSavingProfile(true);
@@ -328,7 +336,7 @@ export default function Home() {
               Automatic start planned for {formatEuropeanDateTime(draft.scheduledStartAt)}
             </p>
             <p className="text-emerald-800/80 dark:text-emerald-200/70">
-              The race starts once the draft and every MVP choice are complete.
+              The race starts once the draft is complete and everyone has locked an MVP and a short.
             </p>
           </div>
         </section>
@@ -379,6 +387,7 @@ export default function Home() {
             raceStatus={standings.race.status}
           />
           <SeasonPanels weekly={standings.weekly} awards={standings.awards} />
+          <ShortPanel draft={draft} />
         </>
       ) : draft.status === "registration" ? (
         <section className="space-y-3">
@@ -401,7 +410,7 @@ export default function Home() {
           )}
         </section>
       ) : (
-        <DraftBoard draft={draft} onPick={onPick} onChooseMvp={onChooseMvp} pickError={pickError} mvpError={mvpError} />
+        <DraftBoard draft={draft} onPick={onPick} onChooseMvp={onChooseMvp} onChooseShort={onChooseShort} pickError={pickError} mvpError={mvpError} />
       )}
 
       {revealPick && (

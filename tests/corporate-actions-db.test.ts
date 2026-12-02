@@ -9,6 +9,8 @@ import {
   type MergerMapping,
 } from "@/lib/corporateActions";
 import { readQuoteCache, writeQuoteCache } from "@/lib/quoteCache";
+import { buildSnapshotRow } from "@/lib/corporateActions";
+import { shortTargets } from "@/lib/shortTargets";
 
 type Row = Record<string, unknown>;
 type Condition = { column: unknown; value: unknown } | undefined;
@@ -209,6 +211,35 @@ describe("fix 2: merger-map splits apply once", () => {
 
     expect(positionRow(1).quantity).toBe(20);
     expect(storedLog().appliedActionIds).toContain("map:split:ACME:2026-07-20:2");
+  });
+});
+
+describe("a corporate action follows a short without converting it into a long", () => {
+  beforeEach(() => {
+    Object.assign(positionRow(1), { side: "short", pickIndex: null });
+  });
+
+  it("keeps the short's share count and original target through a split, rename and stock merger", async () => {
+    await executeCorporateAction({ kind: "split", symbol: "ACME", ratio: 2, effectiveAt: EX_DATE });
+    expect(positionRow(1)).toMatchObject({ quantity: 20, startPrice: 50, side: "short" });
+    await executeCorporateAction({ kind: "rename", symbol: "ACME", toSymbol: "RENAMED", effectiveAt: EX_DATE });
+    await executeCorporateAction({ kind: "stock", symbol: "RENAMED", ratio: 0.25, acquirerSymbol: "BUYER", effectiveAt: EX_DATE });
+    expect(positionRow(1)).toMatchObject({ quantity: 5, startPrice: 200, side: "short", allocation: 1000 });
+    expect(positionRow(1).assetId).not.toBe(positionRow(3).assetId);
+    const book = rowsOf(positions) as Parameters<typeof shortTargets>[0];
+    expect(shortTargets(book, storedLog().lineageByPosition)[0].target?.id).toBe(3);
+  });
+
+  it.each([[60, 400], [150, -500], [350, -1000]])("settles at %i per share and fixes short P&L at %i", async (cashPerShare, expected) => {
+    await executeCorporateAction({ kind: "cash", symbol: "ACME", cashPerShare, effectiveAt: EX_DATE });
+    const book = await listCorporateActionBook();
+    const short = book.positions.find((holding) => holding.positionId === 1)!;
+    expect(short).toMatchObject({ quantity: 10 * cashPerShare, symbol: "ACME", allocation: 1000, side: "short", type: "cash" });
+    const listing = rowsOf(assets).find((row) => row.id === short.assetId)!;
+    for (const price of [30, 3000]) {
+      expect(buildSnapshotRow({ ...short, priceSource: String(listing.priceSource), live: { price }, lastSnapshotPrice: 500 }))
+        .toMatchObject({ price: 1, value: expected, side: "short" });
+    }
   });
 });
 

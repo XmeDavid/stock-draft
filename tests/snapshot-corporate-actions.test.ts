@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   writeAtActionRevision: vi.fn(),
   readLogErrors: [] as (Error | undefined)[],
   raceStatus: "running",
+  short: false,
 }));
 
 vi.mock("@/lib/race", () => ({ getRace: async () => ({ status: "running", currency: "USD" }) }));
@@ -29,7 +30,8 @@ vi.mock("@/lib/data", () => ({
         allocation: 1000,
         quantity,
         startPrice: 1000 / quantity,
-        pickIndex: 0,
+        pickIndex: mocks.short ? null : 0,
+        side: mocks.short ? "short" : "long",
         isMvp: false,
         asset: { id: 5, symbol: "ACME", name: "Acme", type: "equity", priceSource: "yahoo", sourceId: "ACME", quoteCurrency: "USD" },
       }],
@@ -97,6 +99,25 @@ beforeEach(() => {
   mocks.writeResults = [];
   mocks.readLogErrors = [];
   mocks.raceStatus = "running";
+  mocks.short = false;
+});
+
+it("writes the capped overlay, not the underlying asset value, on the final snapshot", async () => {
+  mocks.short = true;
+  mocks.quantities = [10]; mocks.revisions = [0];
+  await runSnapshot({ fetchPrices: prices(250), finish: true });
+  expect(mocks.raceStatus).toBe("finished");
+  expect(mocks.inserted[0]).toMatchObject({ totalValue: -1000, breakdown: [{ side: "short", price: 250, value: -1000 }] });
+});
+
+it("preserves the drafted short ticker when the opening day's snapshot is replaced", async () => {
+  mocks.short = true;
+  mocks.quantities = [10]; mocks.revisions = [0];
+  const now = new Date("2027-02-01T18:00:00Z");
+  mocks.history.push({ playerId: 10, capturedAt: now,
+    breakdown: [{ positionId: 1, assetId: 5, side: "short", price: 100, quantity: 10, symbol: "OLD" }] });
+  await runSnapshot({ fetchPrices: prices(100), now });
+  expect(mocks.inserted[0].breakdown[0]).toMatchObject({ symbol: "ACME", draftedSymbol: "OLD" });
 });
 
 describe("fix 5: snapshots never mix old quantities with new prices", () => {

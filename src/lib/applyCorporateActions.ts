@@ -114,6 +114,7 @@ async function loadBook(db: Executor): Promise<{ holdings: Holding[]; listings: 
     startPrice: positions.startPrice,
     allocation: positions.allocation,
     isMvp: positions.isMvp,
+    side: positions.side,
   })
     .from(positions)
     .innerJoin(assets, eq(positions.assetId, assets.id))
@@ -148,6 +149,7 @@ async function loadBook(db: Executor): Promise<{ holdings: Holding[]; listings: 
       startPrice: row.startPrice,
       allocation: row.allocation,
       isMvp: row.isMvp,
+      side: row.side,
     }];
   });
   return { holdings, listings };
@@ -543,6 +545,7 @@ export async function listCorporateActionBook(): Promise<{
     startPrice: number;
     allocation: number;
     isMvp: boolean;
+    side: string;
     assetId: number;
     type: string;
   }[];
@@ -570,6 +573,7 @@ export async function listCorporateActionBook(): Promise<{
       startPrice: holding.startPrice,
       allocation: holding.allocation,
       isMvp: holding.isMvp,
+      side: holding.side ?? "long",
       assetId: holding.assetId,
       type: holding.type,
     })),

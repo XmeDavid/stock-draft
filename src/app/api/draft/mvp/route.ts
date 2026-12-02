@@ -8,8 +8,8 @@ export async function POST(req: NextRequest) {
     if (playerId === null) {
       return NextResponse.json({ error: "Log in to choose your MVP" }, { status: 401 });
     }
-    const body = await req.json() as { symbol?: unknown };
-    if (typeof body.symbol !== "string") {
+    const body = await req.json().catch(() => null) as { symbol?: unknown } | null;
+    if (typeof body?.symbol !== "string") {
       return NextResponse.json({ error: "symbol must be a string" }, { status: 400 });
     }
     return NextResponse.json(await chooseMvp({ playerId, symbol: body.symbol }));

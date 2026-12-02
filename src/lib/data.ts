@@ -30,3 +30,8 @@ export async function getSnapshotsWithPlayers() {
     .innerJoin(players, eq(snapshots.playerId, players.id))
     .orderBy(asc(snapshots.date), asc(snapshots.playerId));
 }
+
+export function getOpeningBreakdowns() {
+  return getDb().selectDistinctOn([snapshots.playerId], { playerId: snapshots.playerId, breakdown: snapshots.breakdown })
+    .from(snapshots).orderBy(asc(snapshots.playerId), asc(snapshots.date));
+}

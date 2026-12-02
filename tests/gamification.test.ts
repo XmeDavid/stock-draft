@@ -47,6 +47,16 @@ describe("gamification", () => {
     expect(matchup.returnB).toBeCloseTo(-10);
     expect(matchup.winnerId).toBe(1);
   });
+
+  it.each([0, -500])("does not award a matchup from a non-positive opening value of %i", (opening) => {
+    const start = new Date("2027-01-04Z");
+    const end = new Date("2027-01-10Z");
+    const [matchup] = buildWeeklyMatchups([{ id: 1, name: "Ada" }, { id: 2, name: "Grace" }], [
+      { playerId: 1, date: start, totalValue: opening }, { playerId: 1, date: end, totalValue: 50 },
+      { playerId: 2, date: start, totalValue: 10000 }, { playerId: 2, date: end, totalValue: 9000 },
+    ], start, end);
+    expect(matchup).toMatchObject({ returnA: null, returnB: -10, winnerId: null });
+  });
 });
 
 describe("matchup schedule helpers", () => {

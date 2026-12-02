@@ -11,6 +11,7 @@ const draft: DraftState = {
   clock: clockView(clock, 0), currentPickIndex: 0, currentPlayerId: 1, yourPlayerId: 1, yourTurn: true,
   picksPerPlayer: 1, perPickAmount: 1000, scheduledStartAt: null, endAt: null, daysRemaining: null,
   matchupWeek: null, mvpLockedCount: 0, mvpPlayerIds: [], mvpRevealed: false, yourMvpSymbol: null, picks: [],
+  shortLockedCount: 0, shortPlayerIds: [], yourShortSymbol: null, shorts: [],
 };
 
 describe("draft board clock", () => {

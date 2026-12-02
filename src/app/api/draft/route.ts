@@ -1,15 +1,19 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { and, asc, eq, isNotNull, lt } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { assets, players, positions } from "@db/schema";
 import { getDb } from "@/lib/db";
+import { getOpeningBreakdowns } from "@/lib/data";
 import { advanceDraft } from "@/lib/draft";
 import { clockView, type DraftClock } from "@/lib/draftClock";
 import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
 import { turnFor } from "@/lib/draftOrder";
 import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
-import { isAdminRequest, mvpRevealed } from "@/lib/mvpReveal";
+import { isAdminRequest, isDraftedMvp, lockedRosterIds, mvpRevealed } from "@/lib/mvpReveal";
+import { privateResponseHeaders } from "@/lib/privateResponse";
 import { logoUrlForSymbol } from "@/lib/logos";
 import { matchupThrough, matchupWeek } from "@/lib/gamification";
+import { openingSymbol, shortTargets } from "@/lib/shortTargets";
+import { readActionLogOrReport } from "@/lib/applyCorporateActions";
 
 export const dynamic = "force-dynamic";
 
@@ -41,10 +45,22 @@ export async function GET(req: NextRequest) {
     .select({ position: positions, asset: assets })
     .from(positions)
     .innerJoin(assets, eq(positions.assetId, assets.id))
-    .where(and(isNotNull(positions.pickIndex), race.status === "drafting" ? lt(positions.pickIndex, race.currentPickIndex) : undefined))
     .orderBy(asc(positions.pickIndex));
-  const mvpPositions = positionRows.filter((row) => row.position.isMvp);
-  const revealed = mvpRevealed(playerRows.length, positionRows.map((row) => row.position));
+  // While drafting, only picks below the current index belong to this draft.
+  const picks = positionRows.filter(({ position }) => position.pickIndex !== null && position.side !== "short"
+    && (race.status !== "drafting" || position.pickIndex < race.currentPickIndex));
+  const book = positionRows.map(({ position }) => position);
+  const mvpPositions = picks.filter(({ position }) => isDraftedMvp(position));
+  const mvpPlayerIds = lockedRosterIds(playerRows, mvpPositions.map(({ position }) => position.playerId));
+  const revealed = mvpRevealed(race.status, playerRows.map((player) => player.id), book);
+  const startedWithShorts = (race.status === "running" || race.status === "finished") && book.some((row) => row.side === "short");
+  const [actionLog, openings] = startedWithShorts ? await Promise.all([readActionLogOrReport("draft"), getOpeningBreakdowns()]) : [null, []];
+  const lineage = actionLog?.lineageByPosition;
+  const openingByPlayer = new Map(openings.map(({ playerId, breakdown }) => [playerId, breakdown]));
+  const shorts = shortTargets(book, lineage);
+  const shortPlayerIds = lockedRosterIds(playerRows, shorts.map(({ short }) => short.playerId));
+  const symbols = new Map(positionRows.map(({ position, asset }) => [position.id,
+    asset.priceSource === "yahoo" && asset.symbol.includes("~") ? asset.sourceId : asset.symbol]));
   const yourMvp = mvpPositions.find((row) => row.position.playerId === yourPlayerId);
   const clock = race.draftClock ? clockView(race.draftClock as DraftClock, now) : null;
   const currentPlayerId = race.status !== "drafting" ? null
@@ -67,18 +83,29 @@ export async function GET(req: NextRequest) {
     endAt: race.endAt?.toISOString() ?? null,
     daysRemaining: daysRemaining(race.endAt),
     matchupWeek: race.startedAt ? matchupWeek(race.startedAt, matchupThrough(race.finishedAt, race.endAt)) : null,
-    mvpLockedCount: mvpPositions.length,
-    mvpPlayerIds: isAdmin ? mvpPositions.map((row) => row.position.playerId) : [],
+    mvpLockedCount: mvpPlayerIds.length,
+    mvpPlayerIds: isAdmin ? mvpPlayerIds : [],
     mvpRevealed: revealed,
     yourMvpSymbol: yourMvp?.asset.symbol ?? null,
-    picks: positionRows.map(({ position, asset }) => ({
+    shortLockedCount: shortPlayerIds.length,
+    shortPlayerIds: isAdmin ? shortPlayerIds : [],
+    yourShortSymbol: positionRows.find(({ position }) => position.side === "short" && position.playerId === yourPlayerId)?.asset.symbol ?? null,
+    shorts: shorts.filter(({ short }) => revealed || isAdmin || short.playerId === yourPlayerId)
+      .map(({ short, target }) => {
+        const current = symbols.get(target?.id ?? short.id)!;
+        const symbol = openingSymbol(openingByPlayer.get(short.playerId), short, lineage?.[short.id])
+          ?? (target && openingSymbol(openingByPlayer.get(target.playerId), target, lineage?.[target.id])) ?? current;
+        return { playerId: short.playerId, targetPlayerId: target?.playerId ?? null, symbol,
+          ...(current === symbol ? {} : { currentSymbol: current }) };
+      }),
+    picks: picks.map(({ position, asset }) => ({
       pickIndex: position.pickIndex as number,
       playerId: position.playerId,
       symbol: asset.symbol,
       name: asset.name,
       type: asset.type,
       logoUrl: logoUrlForSymbol(asset.symbol),
-      isMvp: revealed ? position.isMvp : position.playerId === yourPlayerId && position.isMvp,
+      isMvp: (revealed || isAdmin || position.playerId === yourPlayerId) && position.isMvp,
     })),
-  });
+  }, { headers: privateResponseHeaders });
 }

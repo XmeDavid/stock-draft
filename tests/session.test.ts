@@ -1,7 +1,24 @@
-import { describe, it, expect } from "vitest";
-import { signSession, verifySession, signToken, verifyToken } from "@/lib/session";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { createHmac } from "crypto";
+import { SESSION_COOKIE, signSession, verifySession, signToken, verifyToken } from "@/lib/session";
+import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
+import { isAdminRequest, selectionVisibility } from "@/lib/mvpReveal";
+
+vi.mock("crypto", { spy: true });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("session tokens", () => {
+  it.each(["", undefined])("denies admin and owner visibility without a configured secret (%s)", (missing) => {
+    const admin = signSession("configured-test-key");
+    const player = signToken({ playerId: 7 }, "configured-test-key");
+    const cookies = new Map([[SESSION_COOKIE, { value: admin }], [PLAYER_COOKIE, { value: player }]]);
+    vi.stubEnv("SESSION_SECRET", missing);
+    vi.mocked(createHmac).mockClear();
+    expect(isAdminRequest({ cookies })).toBe(false);
+    expect(playerIdFromCookie(player)).toBeNull();
+    expect(selectionVisibility({ cookies }, false)(7)).toBe(false);
+    expect(createHmac).not.toHaveBeenCalled();
+  });
   it("round-trips a valid token", () => {
     const t = signSession("secret1");
     expect(verifySession(t, "secret1")).toBe(true);

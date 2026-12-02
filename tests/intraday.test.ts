@@ -48,6 +48,15 @@ describe("resampleOnGrid", () => {
 });
 
 describe("buildIntradayHistory", () => {
+  it("charts the net overlay at each price, including a loss-capped and a settled short", () => {
+    const rows = buildIntradayHistory([{ id: 7, positions: [
+      { assetKey: "portfolio", quantity: 10000, allocation: 10000, isMvp: false },
+      { assetKey: "short", quantity: 10, allocation: 1000, isMvp: false, side: "short" },
+    ] }, { id: 8, positions: [{ assetKey: "settled", quantity: 600, allocation: 1000, isMvp: false, side: "short", fallbackPrice: 1 }] }],
+    new Map([["portfolio", [1, 1, 1, 1]], ["short", [100, 80, 120, 350]]]), [0, HOUR, HOUR * 2, HOUR * 3]);
+    expect(rows.map((row) => row["7"])).toEqual([10000, 10200, 9800, 9000]);
+    expect(rows.map((row) => row["8"])).toEqual([400, 400, 400, 400]);
+  });
   it("sums positions per player at each grid point with MVP doubling", () => {
     const grid = [0, HOUR];
     const prices = new Map([

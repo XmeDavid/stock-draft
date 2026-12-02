@@ -240,7 +240,7 @@ export default function AdminConsole() {
               <button className={btn} disabled={busy}>Save settings</button>
             </form>
             <p className="text-xs text-gray-500">
-              Dates use DD/MM/YYYY and 24-hour time in your local timezone. Auto-start waits until the draft and all MVP choices are complete.
+              Dates use DD/MM/YYYY and 24-hour time in your local timezone. Auto-start waits for everyone to lock an MVP and a short.
               Currency is a 3-letter code, e.g. EUR. Pick count locks when the draft starts.
             </p>
           </section>
@@ -333,6 +333,7 @@ export default function AdminConsole() {
               draft={draft}
               onPick={onPick}
               onChooseMvpForPlayer={onChooseMvpForPlayer}
+              onChooseShort={async (playerId, symbol) => { await post("/api/admin/draft/short", { playerId, symbol }); await load(); }}
               pickError={pickError}
               mvpError={pickError}
               adminMvp
@@ -348,6 +349,7 @@ export default function AdminConsole() {
             </p>
             <p className="text-sm">
               MVPs locked: <strong>{draft.mvpLockedCount}/{draft.roster.length}</strong>
+              {" · "}Shorts locked: <strong>{draft.shortLockedCount}/{draft.roster.length}</strong>
               {draft.mvpRevealed ? " — all choices revealed." : " — waiting for every player."}
             </p>
             <button

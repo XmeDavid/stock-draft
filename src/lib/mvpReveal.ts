@@ -1,20 +1,38 @@
 import { SESSION_COOKIE, verifySession } from "@/lib/session";
+import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
 
-/**
- * MVP picks stay secret until every player has locked one; then all are
- * revealed at once. Only drafted picks (with a pick index) count, so the
- * race-start cash row never does. `/api/draft` and the public standings both
- * use this, so the two can never disagree about the reveal moment.
- */
+type RequestCookies = { cookies: { get(name: string): { value: string } | undefined } };
+
 export function mvpRevealed(
-  playerCount: number,
-  positions: { isMvp: boolean; pickIndex: number | null }[],
+  status: string,
+  playerIds: number[],
+  positions: { playerId: number; isMvp: boolean; pickIndex: number | null; side?: string }[],
 ): boolean {
-  const locked = positions.filter((position) => position.pickIndex !== null && position.isMvp).length;
-  return playerCount > 0 && locked === playerCount;
+  if (status === "running" || status === "finished") return true;
+  return playerIds.length > 0 && playerIds.every((id) => {
+    const own = positions.filter((position) => position.playerId === id);
+    return own.filter((position) => position.side !== "short" && position.pickIndex !== null && position.isMvp).length === 1
+      && own.filter((position) => position.side === "short").length === 1;
+  });
 }
 
 /** True when the request carries a valid admin session cookie. Admins always see MVP picks. */
-export function isAdminRequest(req: { cookies: { get(name: string): { value: string } | undefined } }): boolean {
+export function isAdminRequest(req: RequestCookies): boolean {
   return verifySession(req.cookies.get(SESSION_COOKIE)?.value, process.env.SESSION_SECRET ?? "");
+}
+
+export function selectionVisibility(req: RequestCookies, revealed: boolean) {
+  const showAll = revealed || isAdminRequest(req);
+  const viewer = playerIdFromCookie(req.cookies.get(PLAYER_COOKIE)?.value);
+  return (playerId: number) => showAll || playerId === viewer;
+}
+
+export function publicSnapshot<T extends { totalValue: number; breakdown: unknown }>(snapshot: T): T {
+  type Row = { isMvp?: boolean; side?: string; quantity?: number; price: number; value: number };
+  const breakdown = ((snapshot.breakdown ?? []) as Row[]).filter((row) => row.side !== "short").map((item) => {
+    const { isMvp, ...row } = item;
+    void isMvp;
+    return { ...row, value: typeof row.quantity === "number" ? row.quantity * row.price : row.value };
+  });
+  return { ...snapshot, totalValue: breakdown.reduce((sum, row) => sum + row.value, 0), breakdown };
 }

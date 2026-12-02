@@ -12,6 +12,7 @@ type BookPosition = {
   startPrice: number;
   allocation: number;
   isMvp: boolean;
+  side: string;
 };
 
 type Alert = {
@@ -343,7 +344,7 @@ export default function CorporateActionsPanel() {
                 };
                 return (
                   <tr key={position.positionId} className="border-t border-amber-200 dark:border-amber-900">
-                    <td className="p-2">{position.playerName}{position.isMvp ? " ★" : ""}</td>
+                    <td className="p-2">{position.playerName}{position.side === "short" ? " · SHORT" : position.isMvp ? " ★" : ""}</td>
                     <td className="p-2 font-mono">
                       {position.symbol}
                       <span className="block max-w-40 truncate text-xs text-gray-500">{position.name}</span>

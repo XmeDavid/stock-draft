@@ -2,7 +2,6 @@ import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
 import { readActionLogOrReport } from "@/lib/applyCorporateActions";
 import { historicalAssetIds, lastKnownPriceFor, type SnapshotHistory } from "@/lib/corporateActions";
 import { readQuoteCache, writeQuoteCache } from "@/lib/quoteCache";
-import { mvpRevealed } from "@/lib/mvpReveal";
 import { fetchOptions, sourceKey, type PriceAsset } from "@/lib/prices";
 import { getRace } from "@/lib/race";
 import { positionValue } from "@/lib/valuation";
@@ -42,6 +41,7 @@ export type IntradayPlayer = {
     quantity: number;
     allocation: number;
     isMvp: boolean;
+    side?: string;
     /** This position's own last known price in current share units. Used when the quote series is missing. */
     fallbackPrice?: number;
     /** Unix ms the latest corporate action took effect. Earlier points hold `fallbackPrice`. */
@@ -65,7 +65,7 @@ export function buildIntradayHistory(
           ? prices[index]
           : position.fallbackPrice;
         if (price === undefined) return sum;
-        return sum + positionValue(position.quantity, price, position.allocation, position.isMvp);
+        return sum + positionValue(position.quantity, price, position.allocation, position.isMvp, position.side);
       }, 0);
     }
     return row;
@@ -112,19 +112,19 @@ export type IntradayResult = {
 const CACHE_TTL_MS = 5 * 60_000;
 
 export async function getIntradayHistory(range: IntradayRange): Promise<IntradayResult> {
-  // Versioned by the corporate-action revision so a split or deal never meets a cached chart.
-  const log = await readActionLogOrReport("intraday");
-  const revision = log?.revision ?? -1;
-  const cacheKey = `intraday:${range}`;
-  const hit = readQuoteCache<IntradayResult>(cacheKey, revision, CACHE_TTL_MS);
-  if (hit) return hit.value;
-
   const race = await getRace();
   if (race.status !== "running") {
     const err = new Error(`Intraday history is only available while the race is running (status: ${race.status})`);
     (err as Error & { status?: number }).status = 409;
     throw err;
   }
+  // Versioned by the corporate-action revision so a split or deal never meets a cached chart.
+  const log = await readActionLogOrReport("intraday");
+  const revision = log?.revision ?? -1;
+  const cacheKey = `intraday:${race.startedAt?.getTime()}:${range}`;
+  const hit = readQuoteCache<IntradayResult>(cacheKey, revision, CACHE_TTL_MS);
+  if (hit) return hit.value;
+
   const playerRows = await getPlayersWithPositions();
   const snapshotRows = await getSnapshotsWithPlayers().catch(() => []);
   const history: SnapshotHistory[] = snapshotRows.map((row) => ({
@@ -190,8 +190,6 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
     }
   }));
 
-  // Public chart: before the MVP reveal, totals are at market so the leverage cannot expose a pick.
-  const revealed = mvpRevealed(playerRows.length, playerRows.flatMap((player) => player.positions));
   const players: IntradayPlayer[] = playerRows.map((player) => ({
     id: player.id,
     positions: player.positions.map((position) => {
@@ -200,6 +198,7 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
       const known = lastKnownPriceFor(history, {
         playerId: player.id,
         positionId: position.id,
+        side: position.side,
         assetIds: historicalAssetIds(position.assetId, log?.lineageByPosition[key]),
         quantity,
         effectiveAt: log?.effectiveAtByPosition[key],
@@ -209,7 +208,8 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
         assetKey: sourceKey(position.asset as PriceAsset),
         quantity,
         allocation: position.allocation,
-        isMvp: revealed && position.isMvp,
+        isMvp: position.isMvp,
+        side: position.side,
         fallbackPrice: position.asset.priceSource === "none" ? 1 : known ?? position.startPrice ?? 0,
         ...(effectiveAt === undefined ? {} : { effectiveAtMs: effectiveAt * 1000 }),
       };
@@ -222,7 +222,6 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
     degraded,
     history: buildIntradayHistory(players, pricesByAsset, grid),
   };
-  // The reveal is not part of the cache key, so only cache once it has happened.
-  if (revealed) writeQuoteCache(cacheKey, revision, result);
+  writeQuoteCache(cacheKey, revision, result);
   return result;
 }

@@ -14,6 +14,7 @@ import {
   splitsFromChart,
   tickerKey,
   unappliedSplits,
+  valuePosition,
   unpricedHint,
   type Holding,
   type Listing,
@@ -56,6 +57,14 @@ function listing(overrides: Partial<Listing> = {}): Listing {
 }
 
 describe("delisted ticker mid-race", () => {
+  it("uses capped P&L changes on the original notional for shorts, including daily and pending returns", () => {
+    const short = holding({ side: "short" });
+    const quote = { pricingStatus: "live", possibleCorporateAction: false, priceBasis: "live" } as const;
+    expect(valuePosition(short, { ...quote, price: 220, previousClose: 250 })).toMatchObject({ value: -1000, gainPct: -100, todayGainPct: 0 });
+    expect(valuePosition(short, { ...quote, price: 180, previousClose: 250 })).toMatchObject({ value: -800, gainPct: -80, todayGainPct: 20 });
+    expect(valuePosition({ ...short, quantity: 0, startPrice: 0 }, { ...quote, price: 0 })).toMatchObject({ value: 0, gainPct: 0 });
+    expect(buildSnapshotRow({ ...short, live: { error: "delisted" }, lastSnapshotPrice: 105 })).toMatchObject({ value: -50, pricingStatus: "unpriced" });
+  });
   it("keeps the last snapshot and flags a corporate action instead of pretending the start price is live", () => {
     const row = buildSnapshotRow({
       assetId: 5,

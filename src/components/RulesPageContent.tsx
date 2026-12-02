@@ -39,6 +39,7 @@ export default function RulesPageContent() {
           ← Back to the race
         </Link>
       </nav>
+      <h1 className="text-2xl font-bold">Race rules: the draft, your MVP and your secret short</h1>
 
       {error ? (
         <p className="rounded border border-red-300 bg-red-50 p-4 text-sm text-red-700">

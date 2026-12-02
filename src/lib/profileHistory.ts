@@ -1,5 +1,9 @@
 export type ProfileHistoryPoint = Record<string, number | string>;
 
+export function profileSeriesKey(position: { symbol: string; side?: string }) {
+  return position.side === "short" ? `SHORT ${position.symbol}` : position.symbol;
+}
+
 function withBaseline(
   history: ProfileHistoryPoint[],
   seriesKeys: string[],

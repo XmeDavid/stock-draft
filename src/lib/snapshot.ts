@@ -75,6 +75,7 @@ function buildRows(
         quantity,
         allocation: position.allocation,
         isMvp: position.isMvp,
+        side: position.side,
         startPrice: position.startPrice ?? 0,
         priceSource: position.asset.priceSource,
         type: position.asset.type,
@@ -82,6 +83,7 @@ function buildRows(
         lastSnapshotPrice: lastKnownPriceFor(history, {
           playerId: player.id,
           positionId: position.id,
+          side: position.side,
           assetIds: historicalAssetIds(position.assetId, log?.lineageByPosition[key]),
           quantity,
           effectiveAt: log?.effectiveAtByPosition[key],

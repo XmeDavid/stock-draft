@@ -15,6 +15,11 @@ describe("computeQuantity", () => {
 });
 
 describe("positionValue", () => {
+  it.each([[100, 0], [75, 250], [125, -250], [200, -1000], [450, -1000], [0, 1000]])(
+    "scores a $1,000 short at price %i as %i", (price, expected) => {
+      expect(positionValue(10, price, 1000, false, "short")).toBe(expected);
+      expect(portfolioValue([{ quantity: 10000, price: 1 }, { quantity: 10, price, allocation: 1000, side: "short" }])).toBe(10000 + expected);
+    });
   it("doubles an MVP's profit and loss while preserving its starting value", () => {
     expect(positionValue(10, 100, 1000, true)).toBe(1000);
     expect(positionValue(10, 120, 1000, true)).toBe(1400);

@@ -35,6 +35,10 @@ export default function GameRules({
       body: "After the draft, privately choose one of your picks as MVP. Its profit or loss counts double, but that position can never score below zero.",
     },
     {
+      title: "Short a rival’s pick",
+      body: `Privately lock one other player’s pick. Several players may short the same pick. A short starts at zero and adds only profit or loss to your score. A price drop earns you money; a rise costs you money. Both are capped at ${money(perPickAmount)}. Everyone’s MVP and short reveal together once all choices are locked.`,
+    },
+    {
       title: "Hold until the finish",
       body: "Prices and quantities lock when the race starts. There is no trading or rebalancing; the leaderboard follows live quotes and records daily history.",
     },
@@ -61,7 +65,7 @@ export default function GameRules({
             </span>
             <span className="mt-0.5 block text-lg font-black">How the game works</span>
             <span className="mt-1 hidden text-sm text-gray-600 dark:text-gray-300 sm:block">
-              {picksPerPlayer} picks · snake draft · one double-scoring MVP · highest value wins
+              {picksPerPlayer} picks · snake draft · one MVP · one secret short · highest value wins
             </span>
           </span>
           <span className="rounded-full border border-indigo-200 bg-white/70 px-3 py-1.5 text-xs font-bold text-indigo-700 dark:border-indigo-800 dark:bg-gray-900/70 dark:text-indigo-300">

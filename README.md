@@ -12,9 +12,12 @@ the site tracks the winner with live quotes and daily history.
    $1,000 each. Search validates Yahoo Finance tickers, groups alternate equity
    listings by issuer, and shows the company, exchange, quote, and logo before
    a pick is locked.
-3. **MVP** — after the draft, each player privately chooses one drafted pick.
-   Its $1,000 allocation scores twice the underlying profit or loss and is
-   floored at zero.
+3. **MVP and short** — privately back one of your own picks as MVP and short
+   one pick drafted by another player. Both choices lock immediately and
+   reveal together when everyone is ready. The MVP doubles profit and loss,
+   floored at zero. The short starts at zero, gains when the rival pick falls,
+   and can add or subtract at most one pick’s allocation. It does not spend
+   any starting capital.
 4. **Race** — quantities lock at live starting prices. The public page shows
    standings, sortable holdings, daily and overall returns, profile charts,
    achievements, weekly matchups, and year-end awards.

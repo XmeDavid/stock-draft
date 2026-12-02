@@ -1,6 +1,7 @@
 "use client";
 import AssetLogo from "@/components/AssetLogo";
 import StockPicker from "@/components/StockPicker";
+import ShortPanel, { type LockShort } from "@/components/ShortPanel";
 import { formatEuropeanDateTime } from "@/lib/dateFormat";
 
 export type DraftPlayer = { id: number; name: string; username: string; strategy: string; color: string };
@@ -36,13 +37,18 @@ export type DraftState = {
   mvpPlayerIds: number[];
   mvpRevealed: boolean;
   yourMvpSymbol: string | null;
+  shortLockedCount: number;
+  shortPlayerIds: number[];
+  yourShortSymbol: string | null;
+  shorts: { playerId: number; targetPlayerId: number | null; symbol: string }[];
   picks: DraftPick[];
 };
 
 export default function DraftBoard({
-  draft, onPick, onChooseMvp, onChooseMvpForPlayer, pickError, mvpError, adminPick = false, adminMvp = false,
+  draft, onPick, onChooseMvp, onChooseMvpForPlayer, onChooseShort, pickError, mvpError, adminPick = false, adminMvp = false,
 }: {
   draft: DraftState;
+  onChooseShort?: LockShort;
   onPick: (symbol: string) => void | Promise<void>;
   onChooseMvp?: (symbol: string) => void | Promise<void>;
   onChooseMvpForPlayer?: (playerId: number, symbol: string) => void | Promise<void>;
@@ -260,6 +266,7 @@ export default function DraftBoard({
           )}
         </section>
       )}
+      {status === "drafted" && <ShortPanel draft={draft} onLock={onChooseShort} admin={adminMvp} />}
     </div>
   );
 }

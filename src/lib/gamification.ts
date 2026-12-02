@@ -4,6 +4,10 @@ export type SnapshotPoint = {
   totalValue: number;
 };
 
+// Rankings, portfolio achievements and matchups include short P&L in totalValue.
+// Pick awards, pick achievements and draft personality judge only drafted longs, not shorts or spare cash.
+// An interval starting at zero or below has no meaningful percentage return for matchups or volatility.
+
 export type MatchupPlayer = { id: number; name: string };
 
 export type WeeklyMatchup = {
@@ -104,7 +108,7 @@ export function buildWeeklyMatchups(
           const time = point.date.getTime();
           return time >= start && time < end;
         });
-        if (rows.length < 2) return null;
+        if (rows.length < 2 || rows[0].totalValue <= 0) return null;
         return ((rows.at(-1)!.totalValue - rows[0].totalValue) / rows[0].totalValue) * 100;
       };
       const returnA = returnFor(playerA.id);

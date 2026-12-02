@@ -15,7 +15,7 @@ function openDraft(bankMs: number, insertDelay = 0) {
   const inserts: unknown[] = [];
   const tx = {
     select: () => ({ from: (table: unknown) => table === races
-      ? { where: () => ({ for: () => [{ ...race }] }) }
+      ? { where: () => ({ for: () => [{ ...race }], limit: () => [{ ...race }] }) }
       : { innerJoin: () => ({ where: () => [] }) } }),
     update: () => ({ set: (patch: Partial<typeof race>) => ({ where: () => Object.assign(race, patch) }) }),
     insert: (table: unknown) => ({ values: (row: unknown) => {
@@ -24,8 +24,9 @@ function openDraft(bankMs: number, insertDelay = 0) {
       return { onConflictDoUpdate: () => ({ returning: () => [{ id: 41 }] }) };
     } }),
   };
-  getDb.mockReturnValue({ transaction: (work: (transaction: typeof tx) => unknown) => work(tx) });
-  return { race, inserts, setTime: (time: number) => { now = time; } };
+  const transaction = vi.fn((work: (transaction: typeof tx) => unknown) => work(tx));
+  getDb.mockReturnValue({ ...tx, transaction });
+  return { race, inserts, transaction, setTime: (time: number) => { now = time; } };
 }
 
 const quote = (symbol: string) => ({ symbol, name: symbol, type: "equity", currency: "USD", price: 20, exchange: "NYSE" });
@@ -37,6 +38,14 @@ it("orders consecutive race reads even in the same clock millisecond", async () 
   const second = await advanceDraft();
   expect(second.now).toBe(first.now);
   expect(second.snapshotAt).toBeGreaterThan(first.snapshotAt);
+});
+
+it("reads a running race without taking the race lock", async () => {
+  const { race, transaction } = openDraft(1000);
+  race.status = "running";
+  const { race: read } = await advanceDraft();
+  expect(read.status).toBe("running");
+  expect(transaction).not.toHaveBeenCalled();
 });
 
 it("hands off the full successor bank after a slow position insert", async () => {

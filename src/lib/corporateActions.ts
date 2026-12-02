@@ -702,19 +702,25 @@ export function planSplit(
   };
 }
 
-function dealSource(holdings: Holding[], listings: Listing[], symbol: string, hasShorts: boolean) {
-  const key = symbol.trim().toUpperCase();
-  const listing = hasShorts ? listings.find(item => item.symbol.toUpperCase() === key)
-    : requireListing(listings, holdingsForSymbol(holdings, symbol)[0].assetId);
-  if (!listing) throw new CorporateActionError(`No drafted position uses ${key}`);
-  if (hasShorts && isCashListing(listing)) {
-    throw new CorporateActionError(`${listing.symbol} is already cash`);
+function dealSource(holdings: Holding[], listings: Listing[], symbol: string) {
+  const hasShorts = holdings.some(holding => holding.side === "short");
+  if (!hasShorts) {
+    const matches = holdingsForSymbol(holdings, symbol);
+    const listing = requireListing(listings, matches[0].assetId);
+    return { listing, affected: [listing], matches, hasShorts };
   }
-  const affected = hasShorts && listing.sourceId ? listings.filter(item => tracksInstrument(item, listing)) : [listing];
+  const key = symbol.trim().toUpperCase();
+  const named = listings.find(item => item.symbol.toUpperCase() === key);
+  if (named && isCashListing(named)) {
+    throw new CorporateActionError(`${named.symbol} is already cash`);
+  }
+  const instrument = named ?? { priceSource: "yahoo", sourceId: key };
+  const affected = named && !named.sourceId ? [named] : listings.filter(item => tracksInstrument(item, instrument));
+  const listing = named ?? affected.sort((left, right) => left.id - right.id)[0];
   const assetIds = new Set(affected.map(item => item.id));
   const matches = holdings.filter(holding => assetIds.has(holding.assetId));
-  if (!matches.length) throw new CorporateActionError(`No drafted position uses ${key}`);
-  return { listing, affected, matches };
+  if (!listing || !matches.length) throw new CorporateActionError(`No drafted position uses ${key}`);
+  return { listing, affected, matches, hasShorts };
 }
 
 export function planCashBuyout(
@@ -725,8 +731,7 @@ export function planCashBuyout(
   options: { effectiveAt?: number } = {},
 ): CorporatePlan {
   assertRatio(cashPerShare);
-  const hasShorts = holdings.some(holding => holding.side === "short");
-  const { listing, affected, matches } = dealSource(holdings, listings, symbol, hasShorts);
+  const { listing, affected, matches, hasShorts } = dealSource(holdings, listings, symbol);
   if (isCashListing(listing)) throw new CorporateActionError(`${listing.symbol} is already cash`);
   const effectiveAt = options.effectiveAt ?? nowSeconds();
   return {
@@ -771,14 +776,11 @@ export function planStockConversion(
   if (from === acquirerSymbol) {
     throw new CorporateActionError(`Use a split to adjust ${from}; a stock deal needs the acquirer's ticker`);
   }
-  const hasShorts = holdings.some(holding => holding.side === "short");
-  const { listing: sourceListing, matches } = dealSource(holdings, listings, from, hasShorts);
+  const { listing: sourceListing, matches, hasShorts } = dealSource(holdings, listings, from);
   if (sourceListing.symbol === ACTION_LOG_SYMBOL || sourceListing.symbol === "CASH") {
     throw new CorporateActionError("That listing cannot be converted");
   }
-  const acquirerListing = listings.find((listing) =>
-    listing.symbol.toUpperCase() === acquirerSymbol && listing.id !== sourceListing.id
-  );
+  const acquirerListing = listings.find(listing => listing.symbol.toUpperCase() === acquirerSymbol);
   if (acquirerListing && isCashListing(acquirerListing)) {
     throw new CorporateActionError(`${acquirerSymbol} is a cash listing; a stock deal must convert into shares`);
   }

@@ -470,7 +470,7 @@ export type SnapshotValuationRow = {
   price: number;
   value: number;
   allocation: number;
-  side: string;
+  side?: "short";
   isMvp: boolean;
   pricingStatus: ResolvedQuote["pricingStatus"];
   possibleCorporateAction: boolean;
@@ -508,7 +508,7 @@ export function buildSnapshotRow(input: {
     price: quote.price,
     value: valued.value,
     allocation: input.allocation,
-    side: input.side ?? "long",
+    ...(input.side === "short" ? { side: input.side } : {}),
     isMvp: input.isMvp,
     pricingStatus: quote.pricingStatus,
     possibleCorporateAction: quote.possibleCorporateAction,

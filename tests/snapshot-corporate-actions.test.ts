@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   writeResults: [] as boolean[],
   history: [] as unknown[],
   inserted: [] as { playerId: number; breakdown: Record<string, unknown>[]; stale: boolean; totalValue: number }[],
+  onConflict: vi.fn(),
   applySplitsFromQuotes: vi.fn(async () => false),
   writeAtActionRevision: vi.fn(),
   readLogErrors: [] as (Error | undefined)[],
@@ -64,7 +65,8 @@ const insertDb = {
   }),
   insert: () => ({
     values: (value: (typeof mocks.inserted)[number]) => ({
-      onConflictDoUpdate: async () => {
+      onConflictDoUpdate: async (update: unknown) => {
+        mocks.onConflict(update);
         mocks.inserted.push(value);
       },
     }),
@@ -88,6 +90,7 @@ function prices(price: number | { error: string }) {
 
 beforeEach(() => {
   mocks.inserted.length = 0;
+  mocks.onConflict.mockClear();
   mocks.history.length = 0;
   mocks.applySplitsFromQuotes.mockClear();
   mocks.writeAtActionRevision.mockReset();
@@ -100,6 +103,16 @@ beforeEach(() => {
   mocks.readLogErrors = [];
   mocks.raceStatus = "running";
   mocks.short = false;
+});
+
+it("serializes the same-day long-only snapshot replacement byte-for-byte like master", async () => {
+  mocks.quantities = [10]; mocks.revisions = [0];
+  const now = new Date("2026-12-02T18:00:00Z");
+  mocks.history.push({ playerId: 10, capturedAt: now, breakdown: [{ assetId: 5, price: 100, quantity: 10 }] });
+  await runSnapshot({ fetchPrices: prices(125), now });
+  expect(JSON.stringify(mocks.onConflict.mock.calls[0][0].set.breakdown)).toBe(
+    '[{"positionId":1,"assetId":5,"symbol":"ACME","quantity":10,"price":125,"value":1250,"allocation":1000,"isMvp":false,"pricingStatus":"live","possibleCorporateAction":false,"priceBasis":"live"}]',
+  );
 });
 
 it("writes the capped overlay, not the underlying asset value, on the final snapshot", async () => {

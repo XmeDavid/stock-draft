@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import * as schema from "@db/schema";
 import { POST } from "@/app/api/admin/corporate-actions/route";
 import { GET } from "@/app/api/standings/route";
+import { readActionLog } from "@/lib/applyCorporateActions";
 import type { MergerMapping } from "@/lib/corporateActions";
 import type { AppDb } from "@/lib/db";
 import { runSnapshot } from "@/lib/snapshot";
@@ -77,6 +78,9 @@ describe.skipIf(!process.env.TEST_POSTGRES_SOCKET)("short corporate actions on P
   it.each([false, true])("converts the synthetic short on refresh and in the next snapshot (existing acquirer: %s)", async existing => {
     await seed(existing ? ["AMBER", "BLUE", "PURPLE"] : ["AMBER", "BLUE"], 10, 100);
     expect((await action({ kind: "stock", symbol: "AMBER", acquirerSymbol: "BLUE", ratio: 1 })).status).toBe(200);
+    const [synthetic] = await sql`SELECT assets.id FROM assets JOIN positions ON positions.asset_id = assets.id
+      WHERE positions.id = 2 AND assets.symbol = 'BLUE~AMBER'`;
+    expect(synthetic).toBeDefined();
     mappings.push({ kind: "stock", from: "BLUE", acquirer: "PURPLE", ratio: 2 });
     for (const row of await refreshAndSnapshot(2, 2)) {
       expect(row).toMatchObject({ positionId: 2, side: "short", quantity: 20, allocation: 1000, priceBasis: "live", value: -400 });
@@ -84,6 +88,7 @@ describe.skipIf(!process.env.TEST_POSTGRES_SOCKET)("short corporate actions on P
     const positions = await db.select().from(schema.positions);
     expect(positions).toHaveLength(4);
     for (const row of positions) expect(row).toMatchObject({ quantity: 20, startPrice: 50, allocation: 1000 });
+    expect((await readActionLog()).lineageByPosition[2]).toEqual([1, synthetic.id]);
   });
 
   it.each(["rename", "stock"])("keeps the buyout fixed after a later %s", async kind => {

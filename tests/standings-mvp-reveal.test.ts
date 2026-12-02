@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
+import { races } from "@db/schema";
 import { emptyActionLog } from "@/lib/corporateActions";
 import { mvpRevealed } from "@/lib/mvpReveal";
 import { SESSION_COOKIE, signSession, signToken } from "@/lib/session";
@@ -30,10 +31,6 @@ vi.mock("@/lib/race", () => ({
     endAt: new Date("2026-12-31T00:00:00Z"),
     finishedAt: null,
   }),
-}));
-vi.mock("@/lib/draft", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/draft")>(),
-  advanceDraft: async () => ({ race: await (await import("@/lib/race")).getRace(), now: Date.now() }),
 }));
 vi.mock("@/lib/mergerMap", () => ({ mergerMappings: [] }));
 vi.mock("@/lib/applyCorporateActions", () => ({
@@ -79,10 +76,13 @@ function roster() {
   ];
 }
 
-vi.mock("@/lib/db", () => ({ getDb: () => ({ select: () => ({ from: () => ({
-  orderBy: () => roster().map(({ id, name }) => ({ id, name })),
-  innerJoin: () => ({ orderBy: () => roster().flatMap((player) => player.positions.map((position) => ({ position, asset: position.asset }))) }),
-}) }) }) }));
+vi.mock("@/lib/db", () => {
+  const reader = { select: () => ({ from: (table: unknown) => table === races
+    ? { where: () => ({ limit: async () => [await (await import("@/lib/race")).getRace()] }) }
+    : { orderBy: () => roster().map(({ id, name }) => ({ id, name })),
+      innerJoin: () => ({ orderBy: () => roster().flatMap((player) => player.positions.map((position) => ({ position, asset: position.asset }))) }) } }) };
+  return { getDb: () => ({ ...reader, transaction: (work: (tx: typeof reader) => unknown) => work(reader) }) };
+});
 vi.mock("@/lib/data", () => ({
   getPlayersWithPositions: async () => roster(),
   getOpeningBreakdowns: vi.fn(async (): Promise<{ playerId: number; breakdown: unknown }[]> => []),

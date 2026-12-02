@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { positions, races } from "@db/schema";
+import { players, positions, races } from "@db/schema";
 import { advanceDraft, makePick } from "@/lib/draft";
+import { getRace } from "@/lib/race";
 import { clockView, createClock, type DraftClock } from "@/lib/draftClock";
 
 const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
@@ -13,10 +14,11 @@ function openDraft(bankMs: number, insertDelay = 0) {
   const clock = createClock({ order: [1, 2], picksPerPlayer: 1, now: 0, config: { bankMs, overtimeShotMs: 1000 } });
   const race = { status: "drafting", currentPickIndex: 0, draftClock: clock, perPickAmount: 1000 };
   const inserts: unknown[] = [];
+  const lockRace = vi.fn(() => [{ ...race }]);
   const tx = {
     select: () => ({ from: (table: unknown) => table === races
-      ? { where: () => ({ for: () => [{ ...race }], limit: () => [{ ...race }] }) }
-      : { innerJoin: () => ({ where: () => [] }) } }),
+      ? { where: () => ({ for: lockRace, limit: () => [{ ...race }] }) }
+      : table === players ? { orderBy: () => [] } : { innerJoin: () => ({ where: () => [], orderBy: () => [] }) } }),
     update: () => ({ set: (patch: Partial<typeof race>) => ({ where: () => Object.assign(race, patch) }) }),
     insert: (table: unknown) => ({ values: (row: unknown) => {
       if (table === races) return { onConflictDoNothing: () => {} };
@@ -25,8 +27,9 @@ function openDraft(bankMs: number, insertDelay = 0) {
     } }),
   };
   const transaction = vi.fn((work: (transaction: typeof tx) => unknown) => work(tx));
-  getDb.mockReturnValue({ ...tx, transaction });
-  return { race, inserts, transaction, setTime: (time: number) => { now = time; } };
+  const insert = vi.fn(tx.insert);
+  getDb.mockReturnValue({ ...tx, insert, transaction });
+  return { race, inserts, insert, lockRace, transaction, setTime: (time: number) => { now = time; } };
 }
 
 const quote = (symbol: string) => ({ symbol, name: symbol, type: "equity", currency: "USD", price: 20, exchange: "NYSE" });
@@ -41,11 +44,14 @@ it("orders consecutive race reads even in the same clock millisecond", async () 
 });
 
 it("reads a running race without taking the race lock", async () => {
-  const { race, transaction } = openDraft(1000);
+  const { race, insert, lockRace, transaction } = openDraft(1000);
   race.status = "running";
+  expect((await getRace()).status).toBe("running");
   const { race: read } = await advanceDraft();
   expect(read.status).toBe("running");
-  expect(transaction).not.toHaveBeenCalled();
+  expect(insert).not.toHaveBeenCalled();
+  expect(lockRace).not.toHaveBeenCalled();
+  expect(transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: "repeatable read", accessMode: "read only" });
 });
 
 it("hands off the full successor bank after a slow position insert", async () => {

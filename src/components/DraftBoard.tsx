@@ -161,7 +161,7 @@ export default function DraftBoard({
   draft, onPick, onChooseMvp, onChooseMvpForPlayer, pickError, mvpError, adminPick = false, adminMvp = false,
 }: {
   draft: DraftState;
-  onPick: (symbol: string, turnSeq: number) => void | Promise<void>;
+  onPick: (symbol: string, turnSeq: number, playerId: number) => void | Promise<void>;
   onChooseMvp?: (symbol: string) => void | Promise<void>;
   onChooseMvpForPlayer?: (playerId: number, symbol: string) => void | Promise<void>;
   pickError?: string;
@@ -252,11 +252,11 @@ export default function DraftBoard({
         </table>
       </div>
 
-      {canPick && (
+      {canPick && currentPlayer && (
         <fieldset disabled={draft.clock?.pending || remaining === 0} className="min-w-0 disabled:opacity-60">
           <StockPicker key={turnSeq}
             label={adminPick ? `Pick for ${currentPlayer?.name}` : "Your pick — find an asset"}
-            onConfirm={symbol => onPick(symbol, turnSeq)} error={pickError} />
+            onConfirm={symbol => onPick(symbol, turnSeq, currentPlayer.id)} error={pickError} />
         </fieldset>
       )}
       {!canPick && pickError && <p className="text-sm text-red-600">{pickError}</p>}

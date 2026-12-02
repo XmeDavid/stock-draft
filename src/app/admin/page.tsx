@@ -117,10 +117,10 @@ export default function AdminConsole() {
     })();
   }
 
-  const onPick = useCallback(async (symbol: string, turnSeq: number) => {
+  const onPick = useCallback(async (symbol: string, turnSeq: number, playerId: number) => {
     const reportError = beginPick();
     try {
-      await post("/api/admin/draft/pick", { symbol, turnSeq });
+      await post("/api/admin/draft/pick", { symbol, turnSeq, playerId });
     } catch (e) {
       reportError((e as Error).message);
     }

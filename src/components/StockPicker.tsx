@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import AssetLogo from "@/components/AssetLogo";
 
 type SearchResult = {
@@ -13,7 +13,7 @@ type SearchResult = {
 
 type Listing = Omit<SearchResult, "alternatives">;
 
-type Preview = SearchResult & {
+type Quote = {
   price: number;
   currency: string;
 };
@@ -29,7 +29,7 @@ export default function StockPicker({
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
-  const [selected, setSelected] = useState<Preview | null>(null);
+  const [selected, setSelected] = useState<(Listing & { quote?: Quote }) | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [locking, setLocking] = useState(false);
@@ -37,85 +37,98 @@ export default function StockPicker({
   const [attempted, setAttempted] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2 || selected?.symbol === trimmed.toUpperCase()) return;
+  const lookup = useRef<AbortController | null>(null);
+  const input = useRef<HTMLInputElement | null>(null);
+  const attachInput = useCallback((node: HTMLInputElement) => {
+    input.current = node;
+    return () => { lookup.current?.abort(); input.current = null; };
+  }, []);
+
+  function edit(value: string) {
+    lookup.current?.abort();
+    setQuery(value);
+    setSelected(null);
+    setAttempted(null);
+    setResults([]);
+    setExpanded(null);
+    setMessage("");
+    setLoading(false);
+    const trimmed = value.trim();
+    if (trimmed.length < 2) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        setLoading(true);
-        setMessage("");
-        try {
-          const response = await fetch(`/api/assets/search?q=${encodeURIComponent(trimmed)}`, {
-            signal: controller.signal,
-          });
-          const body = await response.json() as { error?: string; results: SearchResult[] };
-          if (!response.ok) throw new Error(body.error ?? "Search failed");
-          setResults(body.results);
-          setExpanded(null);
-        } catch (cause) {
-          if (!controller.signal.aborted) setMessage((cause as Error).message);
-        } finally {
-          if (!controller.signal.aborted) setLoading(false);
-        }
-      })();
+    lookup.current = controller;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      try {
+        const response = await fetch(`/api/assets/search?q=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal,
+        });
+        const body = await response.json() as { error?: string; results: SearchResult[] };
+        if (!response.ok) throw new Error(body.error ?? "Search failed");
+        if (!controller.signal.aborted) setResults(body.results);
+      } catch (cause) {
+        if (!controller.signal.aborted) setMessage((cause as Error).message);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
     }, 250);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [query, selected?.symbol]);
+    controller.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+  }
 
   async function choose(result: Listing) {
+    lookup.current?.abort();
+    const controller = new AbortController();
+    lookup.current = controller;
     setQuery(result.symbol);
     setResults([]);
-    setSelected(null);
+    setSelected(result);
+    setAttempted(null);
     setLoading(true);
     setMessage("");
+    input.current?.focus();
     try {
-      const response = await fetch(`/api/assets/preview?symbol=${encodeURIComponent(result.symbol)}`);
-      const body = await response.json() as Preview & { error?: string };
-      if (!response.ok) throw new Error(body.error ?? "Could not load this ticker");
-      setSelected(body);
-    } catch (cause) {
-      setMessage((cause as Error).message);
+      const response = await fetch(`/api/assets/preview?symbol=${encodeURIComponent(result.symbol)}`, { signal: controller.signal });
+      if (!response.ok) throw new Error("Quote unavailable");
+      const quote: Quote = await response.json();
+      if (!controller.signal.aborted) setSelected({ ...result, quote });
+    } catch {
+      if (!controller.signal.aborted) setMessage("Quote unavailable. You can still lock this ticker.");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }
 
+  const symbol = query.trim().toUpperCase();
   async function lockPick() {
-    if (!selected) return;
+    if (!symbol || locking) return;
     setLocking(true);
-    setAttempted(selected.symbol);
-    await onConfirm(selected.symbol);
-    setLocking(false);
+    setAttempted(symbol);
+    try { await onConfirm(symbol); } finally { setLocking(false); }
   }
 
-  const shownError = error && attempted !== null && (selected === null || selected.symbol === attempted) ? error : "";
+  const shownError = attempted === symbol ? error : "";
 
   return (
     <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-900">
       {label && <p className="mb-3 text-sm font-bold text-gray-700 dark:text-gray-200">{label}</p>}
       <div className="relative">
-        <div className="flex items-center gap-3 rounded-xl border border-gray-300 bg-gray-50 px-4 py-3 transition focus-within:border-indigo-500 focus-within:ring-4 focus-within:ring-indigo-500/10 dark:border-gray-700 dark:bg-gray-950">
+        <form onSubmit={event => { event.preventDefault(); void lockPick(); }} className="flex items-center gap-3 rounded-xl border border-gray-300 bg-gray-50 px-4 py-3 transition focus-within:border-indigo-500 focus-within:ring-4 focus-within:ring-indigo-500/10 dark:border-gray-700 dark:bg-gray-950">
           <span aria-hidden="true" className="text-gray-400">⌕</span>
           <input
+            ref={attachInput}
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setSelected(null);
-              setAttempted(null);
-              setResults([]);
-              setMessage("");
-            }}
+            onChange={event => edit(event.target.value)}
             placeholder="Search company or ticker…"
             className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-gray-400"
             autoFocus
             autoComplete="off"
           />
           {loading && <span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-indigo-500" aria-label="Searching" />}
-        </div>
+          <button type="submit" disabled={!symbol || locking}
+            className="max-w-[45%] truncate rounded-xl bg-indigo-600 px-4 py-2 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
+            {locking ? "Locking…" : symbol ? `Lock ${symbol}` : "Lock"}
+          </button>
+        </form>
 
         {results.length > 0 && (
           <div className="absolute z-30 mt-2 max-h-80 w-full overflow-y-auto rounded-xl border border-gray-200 bg-white p-1 shadow-2xl dark:border-gray-700 dark:bg-gray-900">
@@ -177,20 +190,12 @@ export default function StockPicker({
               <span className="rounded-full bg-white px-2 py-0.5 text-xs uppercase text-gray-500 dark:bg-gray-900">{selected.type}</span>
             </div>
             <p className="truncate font-semibold">{selected.name}</p>
-            <p className="text-sm text-gray-500">{selected.exchange || "Yahoo Finance"} · {selected.currency}</p>
+            <p className="text-sm text-gray-500">{selected.exchange || "Yahoo Finance"}{selected.quote && ` · ${selected.quote.currency}`}</p>
           </div>
-          <div className="text-right">
-            <p className="font-mono text-xl font-black">{selected.price.toLocaleString(undefined, { maximumFractionDigits: 4 })}</p>
+          {selected.quote && <div className="text-right">
+            <p className="font-mono text-xl font-black">{selected.quote.price.toLocaleString(undefined, { maximumFractionDigits: 4 })}</p>
             <p className="text-xs text-gray-500">Current quote</p>
-          </div>
-          <button
-            type="button"
-            disabled={locking}
-            onClick={() => void lockPick()}
-            className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-3 font-bold text-white shadow-lg shadow-indigo-500/20 transition hover:-translate-y-0.5 hover:shadow-xl disabled:opacity-50 sm:w-auto"
-          >
-            {locking ? "Locking…" : `Lock ${selected.symbol}`}
-          </button>
+          </div>}
         </div>
       )}
 

@@ -42,6 +42,7 @@ describe("draft board clock", () => {
     const fetchAsset = vi.fn((url: string) => url.includes("/search?") ? Promise.resolve(Response.json({ results: [result] })) : quote.promise);
     vi.stubGlobal("fetch", fetchAsset);
     const container = document.createElement("div");
+    document.body.appendChild(container);
     const root = createRoot(container);
     const onPick = vi.fn();
     try {
@@ -58,6 +59,7 @@ describe("draft board clock", () => {
       expect(onPick).not.toHaveBeenCalled();
       const lock = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Lock BLUE");
       expect(lock).toBeDefined();
+      expect(lock!.matches(":disabled")).toBe(false);
       await act(() => lock!.click());
       expect(onPick).toHaveBeenCalledExactlyOnceWith("BLUE", 1, 1);
       await act(() => vi.advanceTimersByTimeAsync(2100));
@@ -66,6 +68,7 @@ describe("draft board clock", () => {
       expect(onPick).toHaveBeenCalledTimes(1);
     } finally {
       await act(() => root.unmount());
+      container.remove();
       vi.useRealTimers();
     }
   });

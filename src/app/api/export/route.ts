@@ -2,7 +2,7 @@ import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
 import { getRace } from "@/lib/race";
 import { percentGain } from "@/lib/valuation";
 import { buildWorkbook } from "@/lib/export";
-import { mvpRevealed, publicSnapshot, selectionVisibility } from "@/lib/mvpReveal";
+import { mvpRevealed, selectionVisibility } from "@/lib/mvpReveal";
 import type { NextRequest } from "next/server";
 import { privateResponseHeaders } from "@/lib/privateResponse";
 
@@ -17,8 +17,7 @@ export async function GET(req: NextRequest) {
   const capital = Number(race.startingCapital);
   // Public download: same reveal rule as /api/draft and the standings.
   const canSee = selectionVisibility(req, mvpRevealed(race.status, players.map((player) => player.id), players.flatMap((player) => player.positions)));
-  const visibleHistory = snapshotRows.map(({ snapshot, player }) => ({ player,
-    snapshot: canSee(player.id) ? snapshot : publicSnapshot(snapshot) }));
+  const visibleHistory = snapshotRows.filter(({ snapshot }) => canSee(snapshot.playerId));
 
   const latestByPlayer = new Map<number, number>();
   for (const { snapshot } of visibleHistory) latestByPlayer.set(snapshot.playerId, snapshot.totalValue);

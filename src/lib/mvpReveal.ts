@@ -31,12 +31,3 @@ export function selectionVisibility(req: RequestCookies, revealed: boolean) {
   return (playerId: number) => showAll || playerId === viewer;
 }
 
-export function publicSnapshot<T extends { totalValue: number; breakdown: unknown }>(snapshot: T): T {
-  type Row = { isMvp?: boolean; side?: string; quantity?: number; price: number; value: number };
-  const breakdown = ((snapshot.breakdown ?? []) as Row[]).filter((row) => row.side !== "short").map((item) => {
-    const { isMvp, ...row } = item;
-    void isMvp;
-    return { ...row, value: typeof row.quantity === "number" ? row.quantity * row.price : row.value };
-  });
-  return { ...snapshot, totalValue: breakdown.reduce((sum, row) => sum + row.value, 0), breakdown };
-}

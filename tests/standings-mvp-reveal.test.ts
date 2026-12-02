@@ -87,9 +87,9 @@ vi.mock("@/lib/data", () => ({
       capturedAt: new Date("2026-07-31T18:00:00Z"),
       // 10 ACME at 130 with MVP leverage is 1600; at market it is 1300.
       totalValue: mocks.shorts ? 2750 : 10600,
-      stale: false,
+      stale: mocks.status === "drafted",
       breakdown: [
-        { ...(mocks.shorts ? { positionId: 1 } : {}), assetId: 51, symbol: "ACME", quantity: 10, price: 130, value: 1600, allocation: 1000, isMvp: true },
+        { ...(mocks.shorts ? { positionId: 1 } : {}), assetId: 51, symbol: "ACME", ...(mocks.status === "drafted" ? {} : { quantity: 10 }), price: 130, value: 1600, allocation: 1000, isMvp: true },
         { ...(mocks.shorts ? { positionId: 2 } : {}), assetId: 52, symbol: "ZETA", quantity: 10, price: 100, value: 1000, allocation: 1000, isMvp: false },
         ...(mocks.shorts ? [{ positionId: 5, assetId: 53, symbol: "RIVAL", side: "short", quantity: 10, price: 85, value: 150, allocation: mocks.snapshotAllocation }]
           : [{ assetId: 99, symbol: "CASH", quantity: 8000, price: 1, value: 8000, allocation: 8000 }]),
@@ -155,9 +155,9 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
     expect(ada.currentValue).toBe(2000);
     expect(ada.positions).toHaveLength(2);
     expect(ada.achievements).not.toContain("Captain's Call");
-    // Snapshot totals and per-pick history are restated at market too.
-    expect(body.history.find((row) => row.date === "2026-07-31")?.["1"]).toBe(2300);
-    expect(ada.profileHistory.find((row) => row.date === "2026-07-31")?.ACME).toBeCloseTo(30);
+    expect(body.history).toEqual([]);
+    expect(ada.profileHistory).toEqual([]);
+    expect(ada).not.toHaveProperty("stale");
     expect(raw).not.toContain("2600");
     expect(raw).not.toContain("1600");
   });
@@ -244,12 +244,15 @@ describe("shared reveal rule", () => {
     expect(ada.positions.some((row) => row.side === "short")).toBe(visible);
     const target = body.players.find((player) => player.id === 2)!.positions.find((row) => row.symbol === "RIVAL")!;
     expect(target.shortedBy).toEqual(visible ? ["Ada"] : []);
-    expect(ada.profileHistory[1]["SHORT RIVAL"]).toBe(visible ? 15 : undefined);
+    if (visible) expect(ada.profileHistory[1]["SHORT RIVAL"]).toBe(15);
+    else expect(ada.profileHistory).toEqual([]);
+    if (viewer !== "admin" && viewer !== "revealed") expect(body.history).toEqual([]);
     const workbook = XLSX.read(await (await getExport(req)).arrayBuffer());
     const positions = XLSX.utils.sheet_to_json<{ Player: string; Side: string }>(workbook.Sheets.Positions);
     expect(positions.some((row) => row.Player === "Ada" && row.Side === "short")).toBe(visible);
     const history = XLSX.utils.sheet_to_json<Record<string, number>>(workbook.Sheets.History);
-    expect(history[0]["Value (USD)"]).toBe(visible ? 2750 : 2300);
+    if (visible) expect(history[0]).toMatchObject({ Player: "Ada", "Value (USD)": 2750, Stale: "yes" });
+    else expect(history).toEqual([]);
   });
 
   it("renders eligible picks grouped by owner, admin locks, revealed cards, and no legacy short panel", async () => {

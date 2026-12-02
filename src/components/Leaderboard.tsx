@@ -33,7 +33,7 @@ type Player = {
   color: string;
   currentValue: number;
   gainPct: number;
-  stale: boolean;
+  stale?: boolean;
   rankMovement: number;
   daysLed: number;
   personality: string;

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { privateResponseHeaders } from "@/lib/privateResponse";
-import { mvpRevealed, publicSnapshot, selectionVisibility } from "@/lib/mvpReveal";
+import { mvpRevealed, selectionVisibility } from "@/lib/mvpReveal";
 import { shortTargets } from "@/lib/shortTargets";
 import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
 import { getRace } from "@/lib/race";
@@ -103,12 +103,6 @@ export async function GET(req: NextRequest) {
     getSnapshotsWithPlayers(),
   ]);
   let players = loadedPlayers;
-  let snapshots = snapshotRows.map(({ snapshot, player }) => ({ ...snapshot, player }));
-  const snapshotHistory: SnapshotHistory[] = snapshots.map((snapshot) => ({
-    playerId: snapshot.playerId,
-    capturedAt: snapshot.capturedAt,
-    breakdown: (snapshot.breakdown ?? []) as SnapshotHistory["breakdown"],
-  }));
 
   let prices = new Map<string, PriceResult>();
   let pricesAsOf: Date | null = null;
@@ -170,7 +164,13 @@ export async function GET(req: NextRequest) {
   // MVP flag and no leveraged value from which the pick could be inferred.
   const book = players.flatMap((player) => player.positions);
   const canSee = selectionVisibility(req, mvpRevealed(race.status, players.map((player) => player.id), book));
-  snapshots = snapshots.map((snapshot) => canSee(snapshot.playerId) ? snapshot : publicSnapshot(snapshot));
+  const showLeagueHistory = players.length > 0 && players.every((player) => canSee(player.id));
+  const snapshots = snapshotRows.map(({ snapshot }) => snapshot).filter((snapshot) => canSee(snapshot.playerId));
+  const snapshotHistory: SnapshotHistory[] = snapshots.map((snapshot) => ({
+    playerId: snapshot.playerId,
+    capturedAt: snapshot.capturedAt,
+    breakdown: (snapshot.breakdown ?? []) as SnapshotHistory["breakdown"],
+  }));
   const targets = shortTargets(book, actionLog?.lineageByPosition);
   const playerNames = new Map(players.map((player) => [player.id, player.name]));
 
@@ -276,7 +276,7 @@ export async function GET(req: NextRequest) {
       color: player.color,
       currentValue,
       gainPct: capital > 0 ? percentGain(currentValue, capital) : 0,
-      stale,
+      ...(showMvp ? { stale } : {}),
       positions,
     };
   });
@@ -337,10 +337,10 @@ export async function GET(req: NextRequest) {
         }
         return row;
       });
-    profileHistory = withReturnBaseline(
+    profileHistory = canSee(player.id) ? withReturnBaseline(
       profileHistory,
       ["Total", ...player.positions.map(profileSeriesKey)]
-    );
+    ) : [];
     if (race.status === "running") {
       const live: Record<string, number | string> = {
         date: "Live",
@@ -447,11 +447,11 @@ export async function GET(req: NextRequest) {
       priceRefreshSeconds: 300,
     },
     players: enrichedPlayers,
-    history: withPortfolioBaseline(
+    history: showLeagueHistory ? withPortfolioBaseline(
       [...byDate.values()],
       enrichedPlayers.map((player) => String(player.id)),
       capital
-    ),
+    ) : [],
     weekly: {
       matchups: weeklyMatchups,
       table: matchupTable,

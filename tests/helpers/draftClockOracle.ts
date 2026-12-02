@@ -1,14 +1,13 @@
 /**
- * Interpretations of Feature A: the contract's inclusive `deadline + grace <= now`
- * controls polling; a receipt exactly at the deadline succeeds if its turn is still
- * current. That pick is not a drop, even if a future slot has zero bank. At zero
- * grace a poll and a pick at the same instant are ordered by the script. A poll
- * notices a timeout but does not move its timestamp. Lookup time after a successful
- * receipt belongs to neither player; literal wall-time conservation therefore needs
- * zero lookup latency (and a timed draft). Null, not zero, is the API's untimed config.
- * Drop numbers are unique in real drafts, so the final seat tiebreak needs a synthetic
- * ranking fixture. Sequence numbers are opaque; scripts name the current or an old
- * turn, not an absolute initial number. Error scenarios isolate one invalid condition.
+ * Boundary conventions: pauses are [from, to); a pre-issue receipt is stale even
+ * with the right sequence. A receipt at the deadline is eligible until the turn
+ * changes; events with equal processing times run in script order. A zero-budget
+ * successor with zero grace is also due at issue (polling must be idempotent).
+ * Sequence values are opaque: the oracle numbers issues, scripts target current or
+ * previous. An expired hold no longer protects the turn; scripts don't depend on
+ * when an expired record is garbage-collected before the turn changes. The live
+ * view uses server time; only settled balances exclude lookup latency. Done has no
+ * open pause. Drop numbers are unique, so seat-order fallback needs a synthetic tie.
  */
 export type Draft = {
   order: number[];
@@ -17,11 +16,14 @@ export type Draft = {
   now: number;
 };
 
+type Request = { playerId: number; at: number; receivedAt?: number; stale?: boolean };
 export type Action =
-  | { type: "pick"; playerId: number; at: number; commitAt?: number; stale?: boolean }
+  | ({ type: "pick" } & Request)
+  | ({ type: "reserve"; holdMs: number } & Request)
+  | { type: "release"; at: number; stale?: boolean }
   | { type: "advance" | "pause" | "resume"; at: number };
 
-export type Rejection = "done" | "paused" | "stale_turn" | "not_your_turn" | "expired";
+export type Rejection = "done" | "paused" | "stale_turn" | "not_your_turn" | "expired" | "pick_pending";
 
 type Account = {
   playerId: number;
@@ -32,7 +34,7 @@ type Account = {
   dropNumber: number | null;
 };
 
-type Turn = { playerId: number; startedAt: number } & (
+type Turn = { playerId: number; seq: number; issuedAt: number; pauses: { from: number; to: number }[] } & (
   | { phase: "main"; slot: number }
   | { phase: "overtime" }
 );
@@ -59,6 +61,7 @@ export class DraftTimeline {
   turn: Turn | null;
   issued = 0;
   pausedAt: number | null = null;
+  pending: { seq: number; playerId: number; receivedAt: number; expiresAt: number } | null = null;
 
   constructor(readonly draft: Draft) {
     const { order, picksPerPlayer, now } = draft;
@@ -86,31 +89,49 @@ export class DraftTimeline {
     });
   }
 
-  private issueTurn(startedAt: number): Turn | null {
+  private issueTurn(issuedAt: number): Turn | null {
     const byId = new Map(this.accounts.map((account) => [account.playerId, account]));
     const slot = this.calendar.findIndex(({ playerId, round }) => {
       const account = byId.get(playerId)!;
       return account.dropNumber === null && account.picksMade === round;
     });
     if (slot >= 0) {
-      this.issued++;
-      return { phase: "main", startedAt, playerId: this.calendar[slot].playerId, slot };
+      return { phase: "main", issuedAt, seq: ++this.issued, pauses: [], playerId: this.calendar[slot].playerId, slot };
     }
     const [playerId] = overtimeOrder(this.accounts, this.draft.picksPerPlayer);
     if (playerId === undefined) return null;
-    this.issued++;
-    return { phase: "overtime", startedAt, playerId };
+    return { phase: "overtime", issuedAt, seq: ++this.issued, pauses: [], playerId };
+  }
+
+  get startedAt(): number | null {
+    if (!this.turn) return null;
+    return this.turn.pauses.reduce((start, { from, to }) => start + (to - from), this.turn.issuedAt);
+  }
+
+  private budget(turn: Turn): number | null {
+    if (turn.phase === "overtime") return this.draft.config.overtimeShotMs;
+    return this.accounts.find((account) => account.playerId === turn.playerId)!.bankMs;
+  }
+
+  private elapsedAt(turn: Turn, at: number): number {
+    const until = Math.min(at, this.pausedAt ?? at);
+    const paused = turn.pauses.reduce((total, { from, to }) => total + Math.max(0, Math.min(until, to) - from), 0);
+    return until - turn.issuedAt - paused;
   }
 
   deadline(): number | null {
-    if (this.pausedAt !== null || this.turn === null || this.draft.config.bankMs === null) return null;
-    const account = this.accounts.find((account) => account.playerId === this.turn!.playerId)!;
-    return this.turn.startedAt + (this.turn.phase === "main" ? account.bankMs! : this.draft.config.overtimeShotMs);
+    if (!this.turn || this.pausedAt !== null) return null;
+    const budget = this.budget(this.turn);
+    return budget === null ? null : this.startedAt! + budget;
+  }
+
+  holdsTurn(now: number): boolean {
+    return this.pending !== null && this.pending.seq === this.turn?.seq && now < this.pending.expiresAt;
   }
 
   liveAccounts(now: number): Account[] {
     const turn = this.turn;
-    const elapsed = turn ? (this.pausedAt ?? now) - turn.startedAt : 0;
+    const elapsed = turn ? this.elapsedAt(turn, now) : 0;
     return this.accounts.map((account) => {
       if (account.playerId !== turn?.playerId || account.bankMs === null) return account;
       return turn.phase === "main"
@@ -120,19 +141,22 @@ export class DraftTimeline {
   }
 
   private record(outcome: Entry["outcome"], endedAt: number) {
-    const until = outcome.type === "pick" ? outcome.receivedAt : endedAt;
     const turn = this.turn!;
-    const chargedMs = this.draft.config.bankMs === null ? 0 : until - turn.startedAt;
+    const budget = this.budget(turn);
+    const chargedMs = budget === null ? 0 : outcome.type === "timeout" ? budget : this.elapsedAt(turn, outcome.receivedAt);
     this.ledger.push({ turn, outcome, chargedMs, endedAt });
     this.accounts = this.balanceSheet();
     this.turn = this.issueTurn(endedAt);
+    this.pending = null;
+    this.pausedAt = this.turn && this.pausedAt !== null ? endedAt : null;
   }
 
   act(action: Action): Rejection | null {
     switch (action.type) {
       case "advance": {
         for (let end = this.deadline(); end !== null && end + this.draft.config.graceMs <= action.at; end = this.deadline()) {
-          this.record({ type: "timeout" }, end);
+          if (this.holdsTurn(action.at)) break;
+          this.record({ type: "timeout" }, action.at);
         }
         break;
       }
@@ -141,18 +165,29 @@ export class DraftTimeline {
         break;
       case "resume":
         if (this.turn && this.pausedAt !== null) {
-          this.turn = { ...this.turn, startedAt: this.turn.startedAt + action.at - this.pausedAt };
+          this.turn = { ...this.turn, pauses: [...this.turn.pauses, { from: this.pausedAt, to: action.at }] };
           this.pausedAt = null;
         }
         break;
+      case "release":
+        if (!action.stale) this.pending = null;
+        break;
+      case "reserve":
       case "pick": {
         if (!this.turn) return "done";
-        if (this.pausedAt !== null) return "paused";
-        if (action.stale) return "stale_turn";
+        const receivedAt = action.receivedAt ?? action.at;
+        if (action.stale || receivedAt < this.turn.issuedAt) return "stale_turn";
         if (action.playerId !== this.turn.playerId) return "not_your_turn";
-        const end = this.deadline();
-        if (end !== null && action.at > end) return "expired";
-        this.record({ type: "pick", receivedAt: action.at }, action.commitAt ?? action.at);
+        if ((this.pausedAt !== null && receivedAt >= this.pausedAt)
+          || this.turn.pauses.some(({ from, to }) => from <= receivedAt && receivedAt < to)) return "paused";
+        const budget = this.budget(this.turn);
+        if (budget !== null && this.elapsedAt(this.turn, receivedAt) > budget) return "expired";
+        if (action.type === "reserve") {
+          if (this.pending) return "pick_pending";
+          this.pending = { seq: this.turn.seq, playerId: action.playerId, receivedAt, expiresAt: action.at + action.holdMs };
+        } else {
+          this.record({ type: "pick", receivedAt }, action.at);
+        }
         break;
       }
     }

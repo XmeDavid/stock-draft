@@ -20,8 +20,11 @@ export function scriptedDraft(seed: number) {
     const other = integer(0, seat);
     [order[seat], order[other]] = [order[other], order[seat]];
   }
+  const omitGrace = random() < 0.2;
   const input = draft(order, integer(1, 10), seed % 11 === 0 ? null : integer(4, 120),
-    integer(12, 40), integer(2, 8), 1_800_000_000_000 + seed);
+    integer(12, 40), omitGrace ? 1000 : integer(2, 8), 1_800_000_000_000 + seed);
+  const { bankMs, overtimeShotMs } = input.config;
+  const clockInput = omitGrace ? { ...input, config: { bankMs, overtimeShotMs } } : input;
   const model = new DraftTimeline(input);
   const actions: Action[] = [];
   let now = input.now;
@@ -101,5 +104,5 @@ export function scriptedDraft(seed: number) {
     else send(pick(model.turn.playerId, now));
   }
   if (model.turn) throw Error(`Seed ${seed}: draft did not terminate with willing pickers`);
-  return { input, actions };
+  return { input, clockInput, actions };
 }

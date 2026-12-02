@@ -126,6 +126,13 @@ export const scenarios: Scenario[] = [
     rejected: [[5, "stale_turn"]], picks: [[47, 24]], banks: [0], overtime: [0], drops: [1],
   },
   {
+    name: "replaces an expired hold without a poll, judging the retry at receipt even past grace",
+    draft: draft([63], 1, 10, 5, 3),
+    actions: [reserve(63, 2, 11), reserve(63, 12, 20, { receivedAt: 8 }), reserve(63, 13, 20, { receivedAt: 11 }),
+      reserve(63, 13, 20, { receivedAt: 10 }), poll(24), pick(63, 25, { receivedAt: 10 })],
+    rejected: [[1, "pick_pending"], [2, "expired"]], picks: [[63, 10]], banks: [0], overtime: [0], drops: [null],
+  },
+  {
     name: "hold expiry alone does not time out an active bank, and an overdue receipt cannot reserve",
     draft: draft([63], 1, 9, 5, 3),
     actions: [reserve(63, 2, 3), poll(5), release(6), reserve(63, 10, 100), poll(11), poll(12), pick(63, 14)],

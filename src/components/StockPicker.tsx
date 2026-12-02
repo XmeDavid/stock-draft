@@ -92,7 +92,7 @@ export default function StockPicker({
     setLocking(false);
   }
 
-  const shownError = error && (selected === null || selected.symbol === attempted) ? error : "";
+  const shownError = error && attempted !== null && (selected === null || selected.symbol === attempted) ? error : "";
 
   return (
     <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-900">
@@ -105,6 +105,7 @@ export default function StockPicker({
             onChange={(event) => {
               setQuery(event.target.value);
               setSelected(null);
+              setAttempted(null);
               setResults([]);
               setMessage("");
             }}

@@ -5,6 +5,7 @@ import { getDb, type AppDb } from "@/lib/db";
 import {
   advanceClock, applyPick, ClockError, createClock, pauseClock, releasePick, reservePick, resumeClock, type DraftClock,
 } from "@/lib/draftClock";
+import { ACTION_LOG_SYMBOL } from "@/lib/corporateActions";
 import { findDraftedIssuer } from "@/lib/issuer";
 import { InvalidTickerError, resolveTicker } from "@/lib/prices";
 export { turnFor } from "@/lib/draftOrder";
@@ -68,10 +69,20 @@ export async function startDraft(
   });
 }
 
+/** Symbols that name internal assets (the cash reserve, the corporate-action log), never a draftable listing. */
+const RESERVED_SYMBOLS = new Set(["CASH", ACTION_LOG_SYMBOL]);
+
+function assertDraftableSymbol(raw: string): string {
+  const symbol = raw.trim().toUpperCase();
+  if (RESERVED_SYMBOLS.has(symbol)) throw httpError(`${symbol} is reserved and cannot be drafted`, 400);
+  return symbol;
+}
+
 export async function makePick(
   input: { actorPlayerId: number; symbol: string; receivedAt: number; turnSeq: number },
   { resolve = resolveTicker }: { resolve?: typeof resolveTicker } = {}
 ): Promise<{ pickIndex: number; symbol: string; playerId: number; done: boolean }> {
+  assertDraftableSymbol(input.symbol);
   const receipt = { playerId: input.actorPlayerId, seq: input.turnSeq, receivedAt: input.receivedAt };
   const db = getDb();
   const reservation = await db.transaction(async tx => {
@@ -97,7 +108,7 @@ export async function makePick(
       if (!ownsReservation(clock)) throw new ClockError("stale_turn");
       const draftedAssets = await tx.select({ symbol: assets.symbol, name: assets.name, type: assets.type })
         .from(positions).innerJoin(assets, eq(positions.assetId, assets.id)).where(isNotNull(positions.pickIndex));
-      const symbol = resolved.symbol.trim().toUpperCase();
+      const symbol = assertDraftableSymbol(resolved.symbol);
       if (draftedAssets.some(asset => asset.symbol.trim().toUpperCase() === symbol)) throw httpError(`${symbol} already drafted`, 409);
       const taken = findDraftedIssuer(resolved, draftedAssets);
       if (taken) throw httpError(`${resolved.name} already drafted as ${taken.symbol}`, 409);

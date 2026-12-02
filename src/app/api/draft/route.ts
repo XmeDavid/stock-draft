@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   await advanceRaceClock();
-  const { race, now } = await advanceDraft();
+  const { race, now, snapshotAt } = await advanceDraft();
   const db = getDb();
   const playerRows = await db
     .select({
@@ -67,6 +67,7 @@ export async function GET(req: NextRequest) {
     : clock ? clock.currentPlayerId : order.length ? turnFor(order, race.currentPickIndex) : null;
 
   return NextResponse.json({
+    snapshotAt,
     raceName: race.name,
     currency: race.currency,
     status: race.status,

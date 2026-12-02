@@ -74,8 +74,8 @@ export default function AdminConsole() {
     api<{ race: Race }>("/api/standings"),
     api<AdminRace>("/api/admin/race"),
   ]).then(([accepted, s, adminRace]) => {
-    if (!accepted || accepted.request < appliedDetails.current) return;
-    appliedDetails.current = accepted.request;
+    if (!accepted || accepted.revision < appliedDetails.current) return;
+    appliedDetails.current = accepted.revision;
     setRace(s.race);
     setInviteCode((prev) => prev ?? adminRace.inviteCode);
     setSettings((prev) => prev ?? {

@@ -8,7 +8,7 @@ import { applyPick, clockView, createClock, pauseClock, reservePick, resumeClock
 
 const clock = createClock({ order: [1, 2], picksPerPlayer: 1, now: 0, config: { bankMs: 2000, graceMs: 1000, overtimeShotMs: 1000 } });
 const draft: DraftState = {
-  raceName: "Draft", currency: "USD", status: "drafting", order: clock.order,
+  snapshotAt: 0, raceName: "Draft", currency: "USD", status: "drafting", order: clock.order,
   roster: clock.order.map(id => ({ id, name: `Seat ${id}`, username: `seat${id}`, strategy: "", color: "#123456" })),
   clock: clockView(clock, 0), currentPickIndex: 0, currentPlayerId: 1, yourPlayerId: 1, yourTurn: true,
   picksPerPlayer: 1, perPickAmount: 1000, scheduledStartAt: null, endAt: null, daysRemaining: null,

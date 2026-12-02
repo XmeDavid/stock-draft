@@ -31,6 +31,14 @@ function openDraft(bankMs: number, insertDelay = 0) {
 const quote = (symbol: string) => ({ symbol, name: symbol, type: "equity", currency: "USD", price: 20, exchange: "NYSE" });
 const input = (symbol: string) => ({ actorPlayerId: 1, symbol, receivedAt: Date.now(), turnSeq: 1 });
 
+it("orders consecutive race reads even in the same clock millisecond", async () => {
+  openDraft(1000);
+  const first = await advanceDraft();
+  const second = await advanceDraft();
+  expect(second.now).toBe(first.now);
+  expect(second.snapshotAt).toBeGreaterThan(first.snapshotAt);
+});
+
 it("hands off the full successor bank after a slow position insert", async () => {
   openDraft(1000, 2400);
   await makePick(input("ABC"), { resolve: async symbol => quote(symbol) });

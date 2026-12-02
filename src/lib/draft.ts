@@ -136,15 +136,16 @@ export async function makePick(
   }
 }
 
-export async function advanceDraft(): Promise<{ race: Race; now: number }> {
+export async function advanceDraft(): Promise<{ race: Race; now: number; snapshotAt: number }> {
   return getDb().transaction(async tx => {
     await tx.insert(races).values({ id: 1 }).onConflictDoNothing();
     const locked = await lockRace(tx);
     const now = Date.now();
-    if (locked.status !== "drafting") return { race: locked, now };
+    const snapshotAt = performance.timeOrigin + performance.now();
+    if (locked.status !== "drafting") return { race: locked, now, snapshotAt };
     const draftClock = advanceClock(pickingClock(locked, now), now);
     if (draftClock !== locked.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));
-    return { race: { ...locked, draftClock }, now };
+    return { race: { ...locked, draftClock }, now, snapshotAt };
   });
 }
 

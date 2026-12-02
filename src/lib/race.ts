@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { races } from "@db/schema";
-import { getDb } from "@/lib/db";
+import { getDb, type AppDb } from "@/lib/db";
 
 export async function getRace() {
   const db = getDb();
@@ -19,5 +19,12 @@ export async function assertPhase(...phases: string[]) {
     (err as Error & { status?: number }).status = 409;
     throw err;
   }
+  return race;
+}
+
+export async function lockRegistration(tx: Parameters<Parameters<AppDb["transaction"]>[0]>[0]) {
+  await tx.insert(races).values({ id: 1 }).onConflictDoNothing();
+  const [race] = await tx.select().from(races).where(eq(races.id, 1)).for("update");
+  if (race?.status !== "registration") throw Object.assign(new Error("Registration is closed"), { status: 409 });
   return race;
 }

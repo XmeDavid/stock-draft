@@ -13,8 +13,8 @@ export function signToken(payload: object, secret: string): string {
 }
 
 /** Returns the payload if the signature matches, else null. */
-export function verifyToken<T>(token: string | undefined, secret: string): T | null {
-  if (!token) return null;
+export function verifyToken<T>(token: string | undefined, secret: string | undefined): T | null {
+  if (!secret || !token) return null;
   const [body, sig] = token.split(".");
   if (!body || !sig) return null;
   const a = Buffer.from(sig);
@@ -31,6 +31,6 @@ export function signSession(secret: string): string {
   return signToken({ admin: true, iat: Date.now() }, secret);
 }
 
-export function verifySession(token: string | undefined, secret: string): boolean {
+export function verifySession(token: string | undefined, secret: string | undefined): boolean {
   return verifyToken<{ admin?: unknown }>(token, secret)?.admin === true;
 }

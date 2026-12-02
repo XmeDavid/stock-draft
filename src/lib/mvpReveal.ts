@@ -22,7 +22,7 @@ export function mvpRevealed(
 
 /** True when the request carries a valid admin session cookie. Admins always see MVP picks. */
 export function isAdminRequest(req: RequestCookies): boolean {
-  return verifySession(req.cookies.get(SESSION_COOKIE)?.value, process.env.SESSION_SECRET ?? "");
+  return verifySession(req.cookies.get(SESSION_COOKIE)?.value, process.env.SESSION_SECRET);
 }
 
 export function selectionVisibility(req: RequestCookies, revealed: boolean) {

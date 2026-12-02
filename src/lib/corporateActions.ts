@@ -452,7 +452,7 @@ export function valuePosition(
     value,
     marketGainPct: input.startPrice > 0 ? percentGain(quote.price, input.startPrice) : 0,
     gainPct: positionGainPct(value, input.allocation, input.side),
-    todayGainPct: quote.previousClose && quote.previousClose > 0
+    todayGainPct: quote.previousClose !== undefined && Number.isFinite(quote.previousClose) && (input.side === "short" || quote.previousClose > 0)
       ? input.side === "short" ? positionGainPct(value - scoreAt(quote.previousClose), input.allocation, "short")
         : percentGain(quote.price, quote.previousClose)
       : input.type === "cash" || quote.priceBasis === "cash"

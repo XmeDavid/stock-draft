@@ -61,6 +61,7 @@ describe("delisted ticker mid-race", () => {
     const short = holding({ side: "short" });
     const quote = { pricingStatus: "live", possibleCorporateAction: false, priceBasis: "live" } as const;
     expect(valuePosition(short, { ...quote, price: 220, previousClose: 250 })).toMatchObject({ value: -1000, gainPct: -100, todayGainPct: 0 });
+    expect(valuePosition(short, { ...quote, price: 10, previousClose: 0 }).todayGainPct).toBe(-10);
     expect(valuePosition(short, { ...quote, price: 180, previousClose: 250 })).toMatchObject({ value: -800, gainPct: -80, todayGainPct: 20 });
     expect(valuePosition({ ...short, quantity: 0, startPrice: 0 }, { ...quote, price: 0 })).toMatchObject({ value: 0, gainPct: 0 });
     expect(buildSnapshotRow({ ...short, live: { error: "delisted" }, lastSnapshotPrice: 105 })).toMatchObject({ value: -50, pricingStatus: "unpriced" });

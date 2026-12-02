@@ -10,7 +10,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ShortPanel from "@/components/ShortPanel";
 import { clearQuoteCaches } from "@/lib/quoteCache";
 
-const mocks = vi.hoisted(() => ({ status: "drafted", graceLockedMvp: false, shorts: 1, scheduled: false }));
+const mocks = vi.hoisted(() => ({ status: "drafted", graceLockedMvp: false, shorts: 1, scheduled: false,
+  snapshotAllocation: 1000 as number | undefined }));
 
 vi.mock("@/lib/raceClock", async (importOriginal) => {
   const clock = await importOriginal<typeof import("@/lib/raceClock")>();
@@ -88,9 +89,9 @@ vi.mock("@/lib/data", () => ({
       totalValue: mocks.shorts ? 2750 : 10600,
       stale: false,
       breakdown: [
-        { positionId: 1, assetId: 51, symbol: "ACME", quantity: 10, price: 130, value: 1600, allocation: 1000, isMvp: true },
-        { positionId: 2, assetId: 52, symbol: "ZETA", quantity: 10, price: 100, value: 1000, allocation: 1000, isMvp: false },
-        ...(mocks.shorts ? [{ positionId: 5, assetId: 53, symbol: "RIVAL", side: "short", quantity: 10, price: 85, value: 150, allocation: 1000 }]
+        { ...(mocks.shorts ? { positionId: 1 } : {}), assetId: 51, symbol: "ACME", quantity: 10, price: 130, value: 1600, allocation: 1000, isMvp: true },
+        { ...(mocks.shorts ? { positionId: 2 } : {}), assetId: 52, symbol: "ZETA", quantity: 10, price: 100, value: 1000, allocation: 1000, isMvp: false },
+        ...(mocks.shorts ? [{ positionId: 5, assetId: 53, symbol: "RIVAL", side: "short", quantity: 10, price: 85, value: 150, allocation: mocks.snapshotAllocation }]
           : [{ assetId: 99, symbol: "CASH", quantity: 8000, price: 1, value: 8000, allocation: 8000 }]),
       ],
     },
@@ -121,7 +122,7 @@ async function standings(cookie?: string): Promise<{ raw: string; body: Body }> 
 beforeEach(() => {
   clearQuoteCaches();
   process.env.SESSION_SECRET = "test-secret";
-  Object.assign(mocks, { graceLockedMvp: false, status: "drafted", shorts: 1, scheduled: false });
+  Object.assign(mocks, { graceLockedMvp: false, status: "drafted", shorts: 1, scheduled: false, snapshotAllocation: 1000 });
 });
 
 it("serves the drafted race when a scheduled start receives a zero entry quote", async () => {
@@ -164,6 +165,15 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
     expect(ada.positions.find((position) => position.symbol === "ZETA")?.isMvp).toBe(false);
     expect(JSON.stringify(body.players.map((player) => player.currentValue))).toBe("[10400,10000]");
     expect(JSON.stringify(body.history.map((row) => row["1"]))).toBe("[10000,10600,10400]");
+    expect(ada.profileHistory.map((point) => [point.Total, point.ACME, point.ZETA, point.CASH]))
+      .toEqual([[0, 0, 0, 0], [6, 60, 0, 0], [4, 40, 0, 0]]);
+  });
+
+  it.each([[500, 30], [undefined, 15]])("uses the archived short allocation %s for historical returns", async (allocation, gain) => {
+    mocks.status = "running";
+    mocks.snapshotAllocation = allocation;
+    const ada = (await standings()).body.players.find((player) => player.id === 1)!;
+    expect(ada.profileHistory[1]["SHORT RIVAL"]).toBe(gain);
   });
 
   it("always shows MVP picks to an admin session", async () => {

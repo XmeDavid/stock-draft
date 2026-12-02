@@ -329,8 +329,9 @@ export async function GET(req: NextRequest) {
             historicalAssetIds(position.assetId, actionLog?.lineageByPosition[String(position.positionId)]),
             position.positionId, position.side,
           );
-          row[profileSeriesKey(position)] = point && position.allocation > 0
-            ? positionGainPct(point.value, position.allocation, position.side)
+          const allocation = position.side === "short" ? point?.allocation ?? position.allocation : position.allocation;
+          row[profileSeriesKey(position)] = point
+            ? positionGainPct(point.value, allocation, position.side)
             : 0;
         }
         return row;

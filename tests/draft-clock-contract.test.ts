@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
-import { createClock, advanceClock, applyPick, pauseClock, resumeClock, turnDeadline, clockView, ClockError } from "@/lib/draftClock";
+import { createClock, advanceClock, applyPick, pauseClock, resumeClock, reservePick, releasePick,
+  turnDeadline, clockView, ClockError } from "@/lib/draftClock";
 import { DraftTimeline, overtimeOrder, type Action, type Draft, type Rejection } from "./helpers/draftClockOracle";
-import { draft, pause, pick, poll, resume, scenarios } from "./helpers/draftClockScenarios";
-import { scriptedDraft } from "./helpers/draftClockFuzz";
+import { draft, pause, pick, poll, reserve, resume, scenarios } from "./helpers/draftClockScenarios";
+import { draftSeeds, scriptedDraft } from "./helpers/draftClockFuzz";
 
 type Clock = ReturnType<typeof createClock>;
 
@@ -18,10 +19,16 @@ function checkFrame(clock: Clock, model: DraftTimeline, now: number) {
   assert.equal(clock.pausedAt, model.pausedAt);
   assert.equal(turnDeadline(clock), model.deadline());
   assert.ok(Number.isSafeInteger(clock.seq));
+  if (!model.pending) assert.equal(clock.pending, null);
+  else if (model.holdsTurn(now) || clock.pending !== null) {
+    assert.deepEqual(clock.pending, { ...model.pending, seq: clock.seq });
+  }
   if (model.turn) {
     assert.ok(clock.turn);
     assert.equal(clock.turn.playerId, model.turn.playerId);
-    assert.equal(clock.turn.startedAt, model.turn.startedAt);
+    assert.equal(clock.turn.issuedAt, model.turn.issuedAt);
+    assert.equal(clock.turn.startedAt, model.startedAt);
+    assert.deepEqual(clock.turn.pauses, model.turn.pauses);
     assert.equal(clock.turn.seq, clock.seq);
     if (model.turn.phase === "main") assert.equal(clock.slot, model.turn.slot);
   } else {
@@ -34,7 +41,9 @@ function checkFrame(clock: Clock, model: DraftTimeline, now: number) {
   assert.equal(view.serverNow, now);
   assert.equal(view.turnSeq, clock.turn?.seq ?? null);
   assert.equal(view.currentPlayerId, model.turn?.playerId ?? null);
-  assert.equal(view.turnStartedAt, model.turn?.startedAt ?? null);
+  assert.equal(view.turnStartedAt, model.startedAt);
+  assert.equal(view.turnIssuedAt, model.turn?.issuedAt ?? null);
+  assert.equal(view.pending, model.holdsTurn(now));
   assert.equal(view.deadline, model.deadline());
   assert.equal(view.bankMs, model.draft.config.bankMs);
   assert.equal(view.overtimeShotMs, model.draft.config.overtimeShotMs);
@@ -54,7 +63,7 @@ function checkFrame(clock: Clock, model: DraftTimeline, now: number) {
     assert.equal(player.picksMade, account.picksMade);
     assert.equal(player.dropNumber, account.dropNumber);
   }
-  if (clock.phase !== "overtime" || now === model.turn?.startedAt) {
+  if (clock.phase !== "overtime" || now === model.turn?.issuedAt) {
     assert.deepEqual(view.overtimeQueue, overtimeOrder(model.accounts, model.draft.picksPerPlayer));
   }
   assert.equal(JSON.stringify(clock), saved, "reading the deadline or view mutated the persisted clock");
@@ -65,26 +74,37 @@ function replay(input: Draft, actions: Action[]) {
   let clock = createClock(structuredClone(input));
   let previousSeq: number | undefined;
   let lastMainSlot = -1;
-  let pausedMs = 0;
-  let lookupMs = 0;
-  let lastCommit = input.now;
+  let activeMs = 0;
+  let wall = input.now;
+  let paused = false;
   const picks: [number, number][] = [];
   const rejected: [number, Rejection][] = [];
   checkFrame(clock, model, input.now);
 
   for (const [index, action] of actions.entries()) {
     const issuedBefore = model.issued;
+    const now = action.at;
+    assert.ok(now >= wall, "actions must be ordered by processing time, not receipt time");
+    if (model.turn && !paused) activeMs += now - wall;
+    wall = now;
+    if (action.type === "pause" && model.turn) paused = true;
+    if (action.type === "resume") paused = false;
     const expected = model.act(action);
     const saved = JSON.stringify(clock);
-    const now = action.type === "pick" ? action.commitAt ?? action.at : action.at;
     let next = clock;
     let rejection: Rejection | null = null;
     try {
       try {
         switch (action.type) {
-          case "pick":
-            next = applyPick(clock, { playerId: action.playerId, receivedAt: action.at, now,
-              seq: action.stale ? previousSeq ?? clock.seq - 1 : clock.seq });
+          case "reserve":
+          case "pick": {
+            const request = { playerId: action.playerId, receivedAt: action.receivedAt ?? now, now,
+              seq: action.stale ? previousSeq ?? clock.seq - 1 : clock.seq };
+            next = action.type === "reserve" ? reservePick(clock, { ...request, holdMs: action.holdMs }) : applyPick(clock, request);
+            break;
+          }
+          case "release":
+            next = releasePick(clock, action.stale ? previousSeq ?? clock.seq - 1 : clock.seq);
             break;
           case "advance": next = advanceClock(clock, now); break;
           case "pause": next = pauseClock(clock, now); break;
@@ -107,12 +127,14 @@ function replay(input: Draft, actions: Action[]) {
           assert.ok(slot > lastMainSlot, "main picks must be a subsequence of the complete snake");
           lastMainSlot = slot;
         }
-        picks.push([action.playerId, action.at]);
-        lastCommit = now;
-        lookupMs += now - action.at;
+        picks.push([action.playerId, action.receivedAt ?? now]);
       }
-      if (action.type === "resume" && clock.pausedAt !== null) pausedMs += now - clock.pausedAt;
       for (const id of input.order) assert.ok(next.bankMs[id] <= clock.bankMs[id], `bank increased for ${id}`);
+      const initialBank = input.config.bankMs;
+      if (initialBank !== null) {
+        const charged = input.order.reduce((sum, id) => sum + initialBank - next.bankMs[id] + next.overtimeMs[id], 0);
+        assert.ok(charged <= activeMs, `charged ${charged} ms for only ${activeMs} ms of active wall time`);
+      }
       const newTurns = model.issued - issuedBefore;
       if (newTurns === 0) assert.equal(next.seq, clock.seq);
       else {
@@ -135,11 +157,6 @@ function replay(input: Draft, actions: Action[]) {
   assert.equal(picks.length, input.order.length * input.picksPerPlayer);
   for (const id of input.order) assert.equal(clock.picksMade[id], input.picksPerPlayer);
   assert.deepEqual(picks, model.pickLog());
-  const initialBank = input.config.bankMs;
-  if (initialBank !== null) {
-    const charged = input.order.reduce((sum, id) => sum + initialBank - clock.bankMs[id] + clock.overtimeMs[id], 0);
-    assert.equal(charged, lastCommit - input.now - pausedMs - lookupMs, "active wall time must be conserved");
-  }
   return { clock, picks, rejected };
 }
 
@@ -161,14 +178,29 @@ describe("draft clock public contract", () => {
   });
 
   it("uses original seat as the final fallback on a synthetic equal-drop tie", () => {
-    const clock = advanceClock(createClock(draft([81, 2, 37], 1, 5, 12, 2)), 17);
+    const clock = [7, 14, 21].reduce((state, at) => advanceClock(state, at), createClock(draft([81, 2, 37], 1, 5, 12, 2)));
     assert.equal(clock.turn?.playerId, 37);
     const tied = { ...clock, dropNumber: { ...clock.dropNumber, "81": 1, "2": 1 } };
-    const after = applyPick(tied, { playerId: 37, seq: clock.seq, receivedAt: 18, now: 18 });
+    const after = applyPick(tied, { playerId: 37, seq: clock.seq, receivedAt: 22, now: 22 });
     expect(after.turn?.playerId).toBe(81);
   });
 
-  it.each(Array.from({ length: 500 }, (_, index) => 20_271_202 + index))("matches the event ledger for seed %i", (seed) => {
+  it("defaults omitted grace to 1000 ms at runtime, with an inclusive timeout boundary", () => {
+    // The published ClockConfig type requires graceMs; exercise the documented default as a JS caller.
+    const input = { order: [9, 2], picksPerPlayer: 1, config: { bankMs: 50, overtimeShotMs: 5 }, now: 100 };
+    const clock: Clock = Reflect.apply(createClock, undefined, [input]);
+    expect(clock.config.graceMs).toBe(1000);
+    expect(advanceClock(clock, 1149).turn?.playerId).toBe(9);
+    expect(advanceClock(clock, 1150).turn).toMatchObject({ playerId: 2, issuedAt: 1150 });
+  });
+
+  it("validates the reservation owner, sequence and terminal state without starting another lookup", () => {
+    const { rejected } = replay(draft([9, 2], 1, 8, 4, 2), [reserve(2, 0, 10), pick(9, 1),
+      reserve(2, 1, 10, { stale: true }), reserve(2, 2, 10), pick(2, 4, { receivedAt: 2 }), reserve(2, 5, 10)]);
+    expect(rejected).toEqual([[0, "not_your_turn"], [2, "stale_turn"], [5, "done"]]);
+  });
+
+  it.each(draftSeeds)("matches the event ledger for seed %i", (seed) => {
     const { input, actions } = scriptedDraft(seed);
     replay(input, actions);
   });

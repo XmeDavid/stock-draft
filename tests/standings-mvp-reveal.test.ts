@@ -10,12 +10,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ShortPanel from "@/components/ShortPanel";
 import { clearQuoteCaches } from "@/lib/quoteCache";
 
-const mocks = vi.hoisted(() => ({ status: "drafted", graceLockedMvp: false, shorts: 1 }));
+const mocks = vi.hoisted(() => ({ status: "drafted", graceLockedMvp: false, shorts: 1, scheduled: false }));
 
-vi.mock("@/lib/raceClock", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/raceClock")>(),
-  advanceRaceClock: async () => undefined,
-}));
+vi.mock("@/lib/raceClock", async (importOriginal) => {
+  const clock = await importOriginal<typeof import("@/lib/raceClock")>();
+  return { ...clock, advanceRaceClock: async () => mocks.scheduled && clock.advanceRaceClock(new Date("2026-07-01")) };
+});
 vi.mock("@/lib/race", () => ({
   getRace: async () => ({
     name: "Race",
@@ -23,6 +23,7 @@ vi.mock("@/lib/race", () => ({
     perPickAmount: 1000,
     startingCapital: mocks.shorts === 0 ? 10000 : 2000,
     status: mocks.status,
+    scheduledStartAt: mocks.scheduled ? new Date("2026-06-30") : null,
     startedAt: new Date("2026-07-01T09:00:00Z"),
     endAt: new Date("2026-12-31T00:00:00Z"),
     finishedAt: null,
@@ -37,7 +38,8 @@ vi.mock("@/lib/applyCorporateActions", () => ({
 }));
 vi.mock("@/lib/prices", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/prices")>(),
-  getPrices: async () => new Map([["yahoo:ACME", { price: 120 }], ["yahoo:ZETA", { price: 100 }]]),
+  getPrices: async () => new Map([["yahoo:ACME", { price: 120 }], ["yahoo:ZETA", { price: 100 }],
+    ...(mocks.scheduled ? [["yahoo:RIVAL", { price: 0 }] as const] : [])]),
 }));
 
 function pick(id: number, playerId: number, symbol: string, isMvp: boolean) {
@@ -49,6 +51,7 @@ function pick(id: number, playerId: number, symbol: string, isMvp: boolean) {
     quantity: 10,
     startPrice: 100,
     pickIndex: id,
+    side: "long",
     isMvp,
     asset: { id: id + 50, symbol, name: symbol, type: "equity", priceSource: "yahoo", sourceId: symbol, quoteCurrency: "USD" },
   };
@@ -118,7 +121,14 @@ async function standings(cookie?: string): Promise<{ raw: string; body: Body }> 
 beforeEach(() => {
   clearQuoteCaches();
   process.env.SESSION_SECRET = "test-secret";
-  Object.assign(mocks, { graceLockedMvp: false, status: "drafted", shorts: 1 });
+  Object.assign(mocks, { graceLockedMvp: false, status: "drafted", shorts: 1, scheduled: false });
+});
+
+it("serves the drafted race when a scheduled start receives a zero entry quote", async () => {
+  Object.assign(mocks, { graceLockedMvp: true, shorts: 2, scheduled: true });
+  const response = await getDraft(new NextRequest("http://localhost/api/draft"));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: "drafted", mvpRevealed: true });
 });
 
 describe("fix 14: public standings hide MVP picks until the reveal", () => {
@@ -191,6 +201,7 @@ describe("shared reveal rule", () => {
     expect(mvpRevealed("drafted", [1, 2], [...book(), book()[2]])).toBe(false);
     mocks.shorts = 2;
     expect(mvpRevealed("drafted", [1, 2], book())).toBe(true);
+    expect(mvpRevealed("drafted", [1, 2], book().map((row) => row.isMvp ? { ...row, side: "unknown" } : row))).toBe(false);
     expect(mvpRevealed("running", [1, 2], [])).toBe(true);
     expect(mvpRevealed("finished", [1, 2], [])).toBe(true);
   });

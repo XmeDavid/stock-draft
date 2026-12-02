@@ -3,6 +3,10 @@ import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
 
 type RequestCookies = { cookies: { get(name: string): { value: string } | undefined } };
 
+export function isDraftedMvp(position: { isMvp: boolean; pickIndex: number | null; side?: string }) {
+  return position.side === "long" && position.pickIndex !== null && position.isMvp;
+}
+
 export function mvpRevealed(
   status: string,
   playerIds: number[],
@@ -11,7 +15,7 @@ export function mvpRevealed(
   if (status === "running" || status === "finished") return true;
   return playerIds.length > 0 && playerIds.every((id) => {
     const own = positions.filter((position) => position.playerId === id);
-    return own.filter((position) => position.side !== "short" && position.pickIndex !== null && position.isMvp).length === 1
+    return own.filter(isDraftedMvp).length === 1
       && own.filter((position) => position.side === "short").length === 1;
   });
 }

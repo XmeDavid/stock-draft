@@ -25,15 +25,23 @@ vi.mock("@/lib/db", () => ({ getDb: () => ({ transaction: (run: (db: unknown) =>
 }) }) }));
 beforeEach(() => { players = book(); vi.clearAllMocks(); });
 
-it.each(["no MVP", "two MVPs", "no short", "two shorts"]) ("rejects %s before quotes or writes", async (invalid) => {
+it.each(["no MVP", "non-long MVP", "two MVPs", "no short", "two shorts"]) ("rejects %s before quotes or writes", async (invalid) => {
   const [pick, short] = players[1].positions;
   if (invalid === "no MVP") pick.isMvp = false;
+  if (invalid === "non-long MVP") pick.side = "unknown";
   if (invalid === "two MVPs") players[1].positions.push({ ...pick, id: 99 });
   if (invalid === "no short") players[1].positions.pop();
   if (invalid === "two shorts") players[1].positions.push({ ...short, id: 99 });
   await expect(startRace({ now, fetchPrices })).rejects.toMatchObject({ status: 409 });
   expect(fetchPrices).not.toHaveBeenCalled();
   expect(inserts).not.toHaveBeenCalled();
+});
+
+it.each([0, -2, NaN, Infinity])("rejects entry price %s as retryable before the transaction", async (price) => {
+  fetchPrices.mockResolvedValueOnce(new Map([["yahoo:S1", { price }], ["yahoo:S2", { price: 100 }]]));
+  await expect(startRace({ now, fetchPrices })).rejects.toMatchObject({ status: 502 });
+  expect(inserts).not.toHaveBeenCalled();
+  expect(updates).not.toHaveBeenCalled();
 });
 
 it("locks both sides at the quote, keeps the $9,000 remainder and starts the short at zero", async () => {

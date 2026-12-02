@@ -5,6 +5,7 @@ import { getPlayersWithPositions } from "@/lib/data";
 import { getRace } from "@/lib/race";
 import { getPrices, sourceKey, type PriceAsset } from "@/lib/prices";
 import { computeQuantity } from "@/lib/valuation";
+import { isDraftedMvp } from "@/lib/mvpReveal";
 
 function httpError(message: string, status: number): Error {
   const error = new Error(message);
@@ -26,7 +27,7 @@ export async function startRace(
   const playerRows = await getPlayersWithPositions();
   if (playerRows.length === 0) throw httpError("No players configured", 409);
   const missingMvp = playerRows.filter(
-    (player) => player.positions.filter((position) => position.pickIndex !== null && position.side !== "short" && position.isMvp).length !== 1
+    (player) => player.positions.filter(isDraftedMvp).length !== 1
   );
   if (missingMvp.length > 0) {
     throw httpError(`${missingMvp.length} player(s) still need to lock exactly one MVP`, 409);
@@ -40,12 +41,12 @@ export async function startRace(
   const prices = await fetchPrices(priceAssets, race.currency);
   const failures = priceAssets.filter((asset) => {
     const result = prices.get(sourceKey(asset));
-    return !result || "error" in result;
+    return !result || "error" in result || !Number.isFinite(result.price) || result.price <= 0;
   });
   if (failures.length > 0) {
     const detail = failures.map((asset) => {
       const result = prices.get(sourceKey(asset));
-      return `${asset.symbol}: ${result && "error" in result ? result.error : "no result"}`;
+      return `${asset.symbol}: ${!result ? "no result" : "error" in result ? result.error : "invalid entry price"}`;
     }).join("; ");
     throw httpError(`Price fetch failed — race not started. ${detail}`, 502);
   }

@@ -70,3 +70,26 @@ it("orders poll stamps by snapshot acquisition, not when a delayed race read ret
   expect([older.shortLockedCount, newer.shortLockedCount]).toEqual([0, 1]);
   expect(older.snapshotAt).toBeLessThan(newer.snapshotAt);
 });
+
+it("lets later polls wait without a connection, and proceed after a stalled poll's bounded turn", async () => {
+  const { SNAPSHOT_GATE_MS } = await import("@/lib/draft");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { poll, firstHeld, resumeFirst } = draftReads("race");
+    const db = getDb();
+    const transaction = vi.spyOn(db, "transaction");
+    const stalled = poll();
+    await firstHeld.promise;
+    const waiting = [poll(), poll(), poll()];
+    await vi.advanceTimersByTimeAsync(SNAPSHOT_GATE_MS - 1);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const later = await Promise.all(waiting);
+    expect(transaction).toHaveBeenCalledTimes(4);
+    resumeFirst.resolve();
+    const late = await stalled;
+    for (const view of later) expect(late.snapshotAt).toBeLessThan(view.snapshotAt);
+  } finally {
+    vi.useRealTimers();
+  }
+});

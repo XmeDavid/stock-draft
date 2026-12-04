@@ -120,6 +120,8 @@ export type ResolvedTicker = {
   name: string;
   type: string;
   exchange: string;
+  /** The symbol Yahoo actually quoted, when it says; a different instrument means a redirect (often to an acquirer). */
+  quotedSymbol?: string;
 };
 
 export type TickerSearchResult = {
@@ -184,7 +186,9 @@ export async function resolveTicker(ticker: string): Promise<ResolvedTicker> {
   const exchange = (typeof meta.fullExchangeName === "string" && meta.fullExchangeName)
     || (typeof meta.exchangeName === "string" && meta.exchangeName)
     || "";
-  return { symbol, price, currency, name, type: mapInstrumentType(meta.instrumentType), exchange };
+  const quotedSymbol = typeof meta.symbol === "string" && meta.symbol.trim() ? meta.symbol.trim().toUpperCase() : undefined;
+  return { symbol, price, currency, name, type: mapInstrumentType(meta.instrumentType), exchange,
+    ...(quotedSymbol ? { quotedSymbol } : {}) };
 }
 
 export async function searchTickers(query: string): Promise<TickerSearchResult[]> {

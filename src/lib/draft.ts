@@ -5,7 +5,7 @@ import { getDb, type AppDb } from "@/lib/db";
 import {
   advanceClock, applyPick, ClockError, createClock, pauseClock, releasePick, reservePick, resumeClock, type DraftClock,
 } from "@/lib/draftClock";
-import { ACTION_LOG_SYMBOL } from "@/lib/corporateActions";
+import { ACTION_LOG_SYMBOL, tickerKey } from "@/lib/corporateActions";
 import { findDraftedIssuer } from "@/lib/issuer";
 import { InvalidTickerError, resolveTicker } from "@/lib/prices";
 import { getRace } from "@/lib/race";
@@ -103,6 +103,11 @@ export async function makePick(
     const resolved = await resolve(input.symbol).catch((error: unknown) => {
       throw httpError(error instanceof Error ? error.message : "Ticker lookup failed", error instanceof InvalidTickerError ? 400 : 502);
     });
+    // Yahoo can answer a retired ticker with its successor's quote; BRK.B vs BRK-B is the same listing.
+    const quoted = resolved.quotedSymbol;
+    if (quoted && tickerKey(quoted) !== tickerKey(resolved.symbol)) {
+      throw httpError(`Yahoo quotes ${quoted} for ${resolved.symbol.trim().toUpperCase()}. Pick ${quoted} or another ticker.`, 400);
+    }
     return await db.transaction(async tx => {
       const race = await lockRace(tx);
       const clock = pickingClock(race, input.receivedAt);
@@ -137,14 +142,37 @@ export async function makePick(
   }
 }
 
-let snapshotTurn = Promise.resolve();
+/** How long one draft poll may hold the snapshot queue before the next poll proceeds anyway. */
+export const SNAPSHOT_GATE_MS = 2_000;
+let snapshotQueue: Promise<void> = Promise.resolve();
+const highResNow = () => performance.timeOrigin + performance.now();
 
-function stampRaceRead<T>(read: () => T | Promise<T>) {
-  const sample = snapshotTurn.then(async () => ({
-    race: await read(), now: Date.now(), snapshotAt: performance.timeOrigin + performance.now(),
+/**
+ * Polls take turns establishing their database snapshot so `snapshotAt` order matches data order.
+ * A poll joins the queue *before* borrowing a connection, so waiting polls hold no connections,
+ * and a stalled head releases the queue after SNAPSHOT_GATE_MS. A poll whose turn expired is
+ * stamped with the moment its turn began, so it never outranks the polls that went after it.
+ */
+async function snapshotTurn() {
+  let release!: () => void;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  const turn = snapshotQueue;
+  let expired = false;
+  snapshotQueue = turn.then(() => new Promise<void>(resolve => {
+    const timer = setTimeout(() => { expired = true; resolve(); }, SNAPSHOT_GATE_MS);
+    void released.then(() => { clearTimeout(timer); resolve(); });
   }));
-  snapshotTurn = sample.then(() => {}, () => {});
-  return sample;
+  await turn;
+  const startedAt = highResNow();
+  return {
+    release,
+    /** Call right after the snapshot-establishing read; releases the queue. */
+    stamp: () => {
+      const stamped = { now: Date.now(), snapshotAt: expired ? startedAt : highResNow() };
+      release();
+      return stamped;
+    },
+  };
 }
 
 async function readDraftRows(tx: Transaction) {
@@ -159,23 +187,26 @@ async function readDraftRows(tx: Transaction) {
 export async function advanceDraft() {
   const db = getDb();
   for (;;) {
+    const readTurn = await snapshotTurn();
     const view = await db.transaction(async tx => {
-      const { race, now, snapshotAt } = await stampRaceRead(async () => (await tx.select().from(races).where(eq(races.id, 1)).limit(1))[0]);
+      const [race] = await tx.select().from(races).where(eq(races.id, 1)).limit(1);
+      const { now, snapshotAt } = readTurn.stamp();
       if (!race) return "missing";
       if (race.status === "drafting") return "drafting";
       return { race, now, snapshotAt, ...await readDraftRows(tx) };
-    }, { isolationLevel: "repeatable read", accessMode: "read only" });
+    }, { isolationLevel: "repeatable read", accessMode: "read only" }).finally(readTurn.release);
     if (view === "missing") { await getRace(); continue; }
     if (view !== "drafting") return view;
 
+    const lockTurn = await snapshotTurn();
     const active = await db.transaction(async tx => {
       const [locked] = await tx.select().from(races).where(and(eq(races.id, 1), eq(races.status, "drafting"))).for("update");
+      const { now, snapshotAt } = lockTurn.stamp();
       if (!locked) return null;
-      const { race, now, snapshotAt } = await stampRaceRead(() => locked);
-      const draftClock = advanceClock(pickingClock(race, now), now);
-      if (draftClock !== race.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));
-      return { race: { ...race, draftClock }, now, snapshotAt, ...await readDraftRows(tx) };
-    });
+      const draftClock = advanceClock(pickingClock(locked, now), now);
+      if (draftClock !== locked.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));
+      return { race: { ...locked, draftClock }, now, snapshotAt, ...await readDraftRows(tx) };
+    }).finally(lockTurn.release);
     if (active) return active;
   }
 }

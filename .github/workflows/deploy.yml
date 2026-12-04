@@ -4,10 +4,13 @@ on:
   push:
     branches:
       - master
+      - season-2027
   workflow_dispatch:
 
+# master is the 2026 race (stock-draft-26); season-2027 is the 2027 race
+# (stock-draft-27). Each season has its own Dokploy service and database.
 concurrency:
-  group: stock-draft-production
+  group: stock-draft-production-${{ github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -19,16 +22,22 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Verify manual deploy branch
-        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/master'
+      - name: Pick the season deployment
+        id: target
         run: |
-          echo "Manual production deploys must run from master, got '${GITHUB_REF}'."
-          exit 1
+          case "${GITHUB_REF}" in
+            refs/heads/master) echo "service=stock-draft-26" >> "${GITHUB_OUTPUT}" ;;
+            refs/heads/season-2027) echo "service=stock-draft-27" >> "${GITHUB_OUTPUT}" ;;
+            *)
+              echo "Deploys must run from master (2026) or season-2027 (2027), got '${GITHUB_REF}'."
+              exit 1
+              ;;
+          esac
 
       - name: Trigger deployment through relay
         env:
           DOKPLOY_RELAY_TOKEN: ${{ secrets.DOKPLOY_RELAY_TOKEN }}
-          DOKPLOY_RELAY_URL: https://actions.davidsbatista.com/deploy/stock-draft-26
+          DOKPLOY_RELAY_URL: https://actions.davidsbatista.com/deploy/${{ steps.target.outputs.service }}
         run: |
           set -euo pipefail
 

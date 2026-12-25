@@ -46,6 +46,7 @@ export default function Login() {
         {" · "}
         <Link href="/rules" className="underline">How to play</Link>
       </p>
+      <p className="mt-2 text-sm text-gray-500">Forgot your password? Ask the admin to reset it.</p>
     </main>
   );
 }

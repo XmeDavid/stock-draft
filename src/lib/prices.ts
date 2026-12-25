@@ -246,14 +246,15 @@ export async function getPrice(asset: PriceAsset, raceCurrency: string): Promise
 
 async function getPricePoint(
   asset: PriceAsset,
-  raceCurrency: string
+  raceCurrency: string,
+  rateFrom = (currency: string) => fxRate(currency, raceCurrency),
 ): Promise<{ price: number; previousClose?: number }> {
   if (asset.priceSource === "none") return { price: 1, previousClose: 1 }; // cash: 1 unit = 1 currency unit
   if (asset.priceSource === "coingecko") {
     return { price: await coingeckoQuote(asset.sourceId, raceCurrency) };
   }
   const raw = await yahooPricePoint(asset.sourceId);
-  const rate = await fxRate(asset.quoteCurrency, raceCurrency);
+  const rate = await rateFrom(asset.quoteCurrency);
   return {
     price: raw.price * rate,
     ...(raw.previousClose === undefined ? {} : { previousClose: raw.previousClose * rate }),
@@ -262,21 +263,51 @@ async function getPricePoint(
   };
 }
 
+/**
+ * Quote requests one batch keeps in flight. A full book is about 45 requests, at most
+ * once every five minutes however many people watch, which is far less than one request
+ * after another for every visitor used to add up to. If Yahoo does answer 429, those
+ * assets come back as errors: a snapshot or the standings fall back to the last known
+ * price, the standings keep the previous batch when most of it is lost, and nobody
+ * asks again for a minute.
+ */
+const MAX_PARALLEL_REQUESTS = 8;
+
+/** Runs `work` for every item, at most eight at a time. */
+export async function eachInParallel<T>(items: Iterable<T>, work: (item: T) => Promise<void>): Promise<void> {
+  const queue = [...items].values();
+  await Promise.all(Array.from({ length: MAX_PARALLEL_REQUESTS }, async () => {
+    for (const item of queue) await work(item);
+  }));
+}
+
 export async function getPrices(
   assets: PriceAsset[],
   raceCurrency: string
 ): Promise<Map<string, PriceResult>> {
-  const out = new Map<string, PriceResult>();
-  for (const a of assets) {
-    if (out.has(sourceKey(a))) continue;
+  const unique = new Map<string, PriceAsset>();
+  for (const asset of assets) if (!unique.has(sourceKey(asset))) unique.set(sourceKey(asset), asset);
+
+  // One request per currency. Whoever needs a rate first asks for it; the rest wait for the same answer.
+  const rates = new Map<string, Promise<number>>();
+  const rateFrom = (currency: string) => {
+    const known = rates.get(currency);
+    if (known) return known;
+    const rate = fxRate(currency, raceCurrency);
+    rates.set(currency, rate);
+    return rate;
+  };
+
+  const results = new Map<string, PriceResult>();
+  await eachInParallel(unique, async ([key, asset]) => {
     try {
-      out.set(sourceKey(a), await getPricePoint(a, raceCurrency));
+      results.set(key, await getPricePoint(asset, raceCurrency, rateFrom));
     } catch (e) {
-      out.set(sourceKey(a), {
+      results.set(key, {
         error: e instanceof Error ? e.message : String(e),
         ...(e instanceof QuotedSymbolMismatchError ? { quotedSymbol: e.quotedSymbol } : {}),
       });
     }
-  }
-  return out;
+  });
+  return new Map([...unique.keys()].map((key) => [key, results.get(key)!]));
 }

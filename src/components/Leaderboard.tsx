@@ -40,7 +40,6 @@ export type Player = {
   bestPick: Position | null;
   worstPick: Position | null;
   positions: Position[];
-  profileHistory: Record<string, number | string>[];
 };
 
 const clean = (n: number) => Math.abs(n) < 0.005 ? 0 : n;

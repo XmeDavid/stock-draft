@@ -19,6 +19,7 @@ export type Standings = {
     daysRemaining: number | null;
     pricesAsOf: string | null;
     priceRefreshSeconds: number;
+    pricesRefreshing?: boolean;
   };
   players: Parameters<typeof Leaderboard>[0]["players"];
   history: Record<string, number | string>[];

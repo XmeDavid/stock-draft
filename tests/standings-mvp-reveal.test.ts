@@ -106,6 +106,7 @@ vi.mock("@/lib/data", () => ({
 }));
 
 const { GET } = await import("@/app/api/standings/route");
+const { GET: getProfile } = await import("@/app/api/standings/profile/route");
 const { GET: getDraft } = await import("@/app/api/draft/route");
 const { GET: getExport } = await import("@/app/api/export/route");
 const { GET: getIntraday } = await import("@/app/api/standings/intraday/route");
@@ -114,6 +115,8 @@ it.each([
   ["/api/draft", getDraft], ["/api/export", getExport], ["/api/standings", GET],
   ["/api/standings?refresh=1", GET], ["/api/standings/intraday?range=1d", getIntraday],
   ["/api/standings/intraday?range=1w", getIntraday], ["/api/standings/intraday", getIntraday],
+  ["/api/standings/profile?playerId=1", getProfile], ["/api/standings/profile?playerId=9", getProfile],
+  ["/api/standings/profile", getProfile],
 ] as const)("disables shared and private storage on %s", async (path, handler) => {
   const response = await handler(new NextRequest(`http://localhost${path}`));
   expect(response.headers.get("Cache-Control")).toBe("private, no-store");
@@ -123,8 +126,8 @@ type Body = {
   players: {
     id: number;
     currentValue: number;
+    gainPct: number;
     achievements: string[];
-    profileHistory: Record<string, number | string>[];
     positions: { symbol: string; isMvp?: boolean; side: string; shortedBy: string[]; value: number; gainPct: number; marketGainPct: number }[];
   }[];
   history: Record<string, number | string>[];
@@ -134,6 +137,12 @@ async function standings(cookie?: string): Promise<{ raw: string; body: Body }> 
   const response = await GET(new NextRequest("http://localhost/api/standings", cookie ? { headers: { cookie } } : undefined));
   const raw = await response.text();
   return { raw, body: JSON.parse(raw) as Body };
+}
+
+async function profile(playerId: number | string, cookie?: string): Promise<Record<string, number | string>[]> {
+  const response = await getProfile(new NextRequest(`http://localhost/api/standings/profile?playerId=${playerId}`, cookie ? { headers: { cookie } } : undefined));
+  expect(response.status).toBe(200);
+  return (await response.json() as { profileHistory: Record<string, number | string>[] }).profileHistory;
 }
 
 beforeEach(() => {
@@ -163,7 +172,7 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
     expect(ada.positions).toHaveLength(2);
     expect(ada.achievements).not.toContain("Captain's Call");
     expect(body.history).toEqual([]);
-    expect(ada.profileHistory).toEqual([]);
+    expect(await profile(1)).toEqual([]);
     expect(ada).not.toHaveProperty("stale");
     expect(raw).not.toContain("2600");
     expect(raw).not.toContain("1600");
@@ -182,7 +191,7 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
     expect(ada.positions.find((position) => position.symbol === "ZETA")?.isMvp).toBe(false);
     expect(JSON.stringify(body.players.map((player) => player.currentValue))).toBe("[10400,10000]");
     expect(JSON.stringify(body.history.map((row) => row["1"]))).toBe("[10000,10600,10400]");
-    expect(ada.profileHistory.map((point) => [point.Total, point.ACME, point.ZETA, point.CASH]))
+    expect((await profile(1)).map((point) => [point.Total, point.ACME, point.ZETA, point.CASH]))
       .toEqual([[0, 0, 0, 0], [6, 60, 0, 0], [4, 40, 0, 0]]);
   });
 
@@ -191,7 +200,10 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
     try {
       vi.setSystemTime(new Date("2026-12-02T18:00:00Z"));
       Object.assign(mocks, { status: "running", shorts: 0, graceLockedMvp: true });
-      const raw = await (await GET(new NextRequest("http://localhost/api/standings?refresh=1"))).text();
+      const body = await (await GET(new NextRequest("http://localhost/api/standings?refresh=1"))).json() as Body;
+      // Each player's history moved to its own endpoint; put back, every byte must be the same.
+      const raw = JSON.stringify({ ...body, players: await Promise.all(body.players.map(async (player) =>
+        ({ ...player, profileHistory: await profile(player.id) }))) });
       expect(createHash("sha256").update(raw).digest("hex")).toBe("56c970b168231dac1790407fd9690d6ae2f7b968a3acae7aeb076dbccbc3be7a");
     } finally {
       vi.useRealTimers();
@@ -201,8 +213,7 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
   it.each([[500, 30], [undefined, 15]])("uses the archived short allocation %s for historical returns", async (allocation, gain) => {
     mocks.status = "running";
     mocks.snapshotAllocation = allocation;
-    const ada = (await standings()).body.players.find((player) => player.id === 1)!;
-    expect(ada.profileHistory[1]["SHORT RIVAL"]).toBe(gain);
+    expect((await profile(1))[1]["SHORT RIVAL"]).toBe(gain);
   });
 
   it("always shows MVP picks to an admin session", async () => {
@@ -218,13 +229,24 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
     const live = (await standings()).body.players.find((player) => player.id === 2)!;
     expect(live.positions.find((row) => row.side === "short")).toMatchObject({ value: -200, gainPct: -20 });
     expect(live.currentValue).toBe(800);
-    expect(live.profileHistory.at(-1)?.["SHORT ACME"]).toBe(-20);
+    expect((await profile(2)).at(-1)).toEqual({ date: "Live", Total: live.gainPct, RIVAL: live.positions[0].gainPct, "SHORT ACME": -20 });
     expect(live).toMatchObject({ bestPick: { symbol: "RIVAL" }, worstPick: { symbol: "RIVAL" } });
     mocks.status = "finished";
     const ada = (await standings()).body.players.find((player) => player.id === 1)!;
     expect(ada.positions.find((row) => row.side === "short")).toMatchObject({ value: 150, gainPct: 15 });
     expect(ada.currentValue).toBe(2750);
   });
+
+  it("has no Live row in a player's history once the race is finished", async () => {
+    mocks.status = "finished";
+    expect((await profile(1)).map((point) => point.date)).toEqual(["Start", "2026-07-31"]);
+  });
+
+  it.each([["", 400], ["abc", 400], ["-1", 400], ["1.5", 400], ["1 or 1", 400], ["99999999999", 400], ["9", 404]])(
+    "answers playerId=%j with %i", async (playerId, status) => {
+      const query = new URLSearchParams({ playerId: String(playerId) });
+      expect((await getProfile(new NextRequest(`http://localhost/api/standings/profile?${query}`))).status).toBe(status);
+    });
 
   it("ignores a forged admin cookie", async () => {
     const { raw } = await standings(`${SESSION_COOKIE}=${signSession("wrong-secret")}`);
@@ -283,8 +305,9 @@ describe("shared reveal rule", () => {
     expect(ada.positions.some((row) => row.side === "short")).toBe(visible);
     const target = body.players.find((player) => player.id === 2)!.positions.find((row) => row.symbol === "RIVAL")!;
     expect(target.shortedBy).toEqual(visible ? ["Ada"] : []);
-    if (visible) expect(ada.profileHistory[1]["SHORT RIVAL"]).toBe(15);
-    else expect(ada.profileHistory).toEqual([]);
+    const adaHistory = await profile(1, cookie);
+    if (visible) expect(adaHistory[1]["SHORT RIVAL"]).toBe(15);
+    else expect(adaHistory).toEqual([]);
     if (viewer !== "admin" && viewer !== "revealed") expect(body.history).toEqual([]);
     const workbook = XLSX.read(await (await getExport(req)).arrayBuffer());
     const positions = XLSX.utils.sheet_to_json<{ Player: string; Side: string }>(workbook.Sheets.Positions);

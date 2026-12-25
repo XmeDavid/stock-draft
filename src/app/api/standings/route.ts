@@ -2,11 +2,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { privateResponseHeaders } from "@/lib/privateResponse";
 import { lockedRosterIds, mvpRevealed, selectionVisibility } from "@/lib/mvpReveal";
 import { shortTargets } from "@/lib/shortTargets";
-import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
+import { getSnapshotsWithPlayers } from "@/lib/data";
 import { getRace } from "@/lib/race";
 import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
-import { getPrices, sourceKey, type PriceAsset, type PriceResult } from "@/lib/prices";
-import { percentGain, positionGainPct } from "@/lib/valuation";
+import { sourceKey, type PriceAsset } from "@/lib/prices";
+import { percentGain } from "@/lib/valuation";
 import { logoUrlForSymbol } from "@/lib/logos";
 import {
   findBreakdownRow,
@@ -20,14 +20,8 @@ import {
   type SnapshotHistory,
 } from "@/lib/corporateActions";
 import { mergerMappings } from "@/lib/mergerMap";
-import {
-  applyConfiguredMappings,
-  applySplitsFromQuotes,
-  readActionLogOrReport,
-  recoverPunctuation,
-} from "@/lib/applyCorporateActions";
-import { readQuoteCache, writeQuoteCache } from "@/lib/quoteCache";
-import { profileSeriesKey, withPortfolioBaseline, withReturnBaseline } from "@/lib/profileHistory";
+import { loadPricedBook } from "@/lib/standingsPrices";
+import { withPortfolioBaseline } from "@/lib/profileHistory";
 import {
   buildWeeklyMatchups,
   matchupThrough,
@@ -38,8 +32,6 @@ import {
 } from "@/lib/gamification";
 
 export const dynamic = "force-dynamic";
-
-const PRICE_CACHE_TTL_MS = 5 * 60_000;
 
 type BreakdownRow = {
   positionId?: number;
@@ -54,23 +46,6 @@ type BreakdownRow = {
   possibleCorporateAction?: boolean;
 };
 
-function failedYahooAssets(
-  players: { positions: { asset: PriceAsset & { symbol: string } }[] }[],
-  prices: Map<string, PriceResult>,
-): { symbol: string; sourceId: string }[] {
-  const failed: { symbol: string; sourceId: string }[] = [];
-  const seen = new Set<string>();
-  for (const player of players) {
-    for (const position of player.positions) {
-      if (position.asset.priceSource !== "yahoo" || seen.has(position.asset.symbol)) continue;
-      const live = prices.get(sourceKey(position.asset));
-      if (live && "price" in live) continue;
-      seen.add(position.asset.symbol);
-      failed.push({ symbol: position.asset.symbol, sourceId: position.asset.sourceId });
-    }
-  }
-  return failed;
-}
 type Award = { title: string; player: string; detail: string };
 
 function formatPct(value: number): string {
@@ -86,79 +61,15 @@ function standardDeviation(values: number[]): number {
 
 export async function GET(req: NextRequest) {
   await advanceRaceClock();
-  const race = await getRace();
-  if (race.status === "running") {
-    try {
-      await applyConfiguredMappings();
-    } catch (error) {
-      console.error("corporate action mappings failed", error);
-    }
-  }
-  // The revision is read before the holdings it describes: an action committing in
-  // between then shows up as a newer revision later, never as a cached mismatch.
-  let actionLog = await readActionLogOrReport("standings");
-  const [loadedPlayers, snapshotRows] = await Promise.all([
-    getPlayersWithPositions(),
+  const opened = await getRace();
+  const query = new URL(req.url).searchParams;
+  const [priced, loadedSnapshots] = await Promise.all([
+    loadPricedBook(opened, query.get("refresh") === "1" ? "fresh" : query.get("wait") === "1" ? "settled" : "saved"),
     getSnapshotsWithPlayers(),
   ]);
-  let players = loadedPlayers;
-
-  let prices = new Map<string, PriceResult>();
-  let pricesAsOf: Date | null = null;
-  if (race.status === "running") {
-    const forceRefresh = new URL(req.url).searchParams.get("refresh") === "1";
-    const priceCacheKey = `standings:prices:${race.startedAt?.getTime()}:${race.currency}`;
-    // The cache is keyed by the action revision: quotes cached before a split or deal are never reused after it.
-    const cached = forceRefresh
-      ? null
-      : readQuoteCache<Map<string, PriceResult>>(priceCacheKey, actionLog?.revision ?? -1, PRICE_CACHE_TTL_MS);
-    if (cached) {
-      prices = cached.value;
-      pricesAsOf = new Date(cached.at);
-    } else {
-      const assetsOf = (rows: typeof players) =>
-        rows.flatMap((player) => player.positions.map((position) => position.asset as PriceAsset));
-      // The revision the final quote batch was fetched at, plus the split that batch itself applied.
-      let fetchedAt = actionLog?.revision ?? null;
-      let ownSplit = false;
-      let reconciled = true;
-      prices = await getPrices(assetsOf(players), race.currency);
-      // Only the request that talked to Yahoo may write a split or a punctuation rename.
-      // Cached reads must not open a transaction or probe delisted tickers on every view.
-      try {
-        ownSplit = await applySplitsFromQuotes(prices);
-        if (await recoverPunctuation(failedYahooAssets(await getPlayersWithPositions(), prices))) {
-          fetchedAt = (await readActionLogOrReport("standings"))?.revision ?? null;
-          prices = await getPrices(assetsOf(await getPlayersWithPositions()), race.currency);
-          ownSplit = await applySplitsFromQuotes(prices);
-        }
-      } catch (error) {
-        // A split these quotes report may be missing from the book; do not cache them,
-        // so the next request retries the reconcile.
-        reconciled = false;
-        console.error("corporate action quote reconcile failed", error);
-      }
-      // Always reload: this request or a concurrent one may have changed quantities
-      // while the quotes were in flight.
-      actionLog = await readActionLogOrReport("standings");
-      players = await getPlayersWithPositions();
-      const revision = actionLog?.revision ?? null;
-      const expected = fetchedAt === null ? null : fetchedAt + (ownSplit ? 1 : 0);
-      if (reconciled && revision === expected) {
-        pricesAsOf = new Date(writeQuoteCache(priceCacheKey, revision ?? -1, prices));
-      } else {
-        // Another request committed an action while these quotes were in flight. They may
-        // predate it (a split), so requote the reloaded book and leave the cache to the next request.
-        prices = await getPrices(assetsOf(players), race.currency);
-        try {
-          if (await applySplitsFromQuotes(prices)) players = await getPlayersWithPositions();
-        } catch (error) {
-          console.error("corporate action quote reconcile failed", error);
-        }
-        pricesAsOf = new Date();
-      }
-    }
-  }
+  const { race, players, actionLog, prices, pricesAsOf } = priced;
+  // It waited for quotes: a daily snapshot, or the final one, may have landed meanwhile.
+  const snapshotRows = race === opened ? loadedSnapshots : await getSnapshotsWithPlayers();
 
   // Same reveal rule as /api/draft. Until then the public response carries no
   // MVP flag and no leveraged value from which the pick could be inferred.
@@ -325,39 +236,6 @@ export async function GET(req: NextRequest) {
     if ((leaderDays.get(player.id) ?? 0) >= 10) achievements.push("Front Runner");
     if (rankMovement >= 2) achievements.push("Big Climber");
     if (player.positions.some((position) => position.isMvp && position.gainPct >= 25)) achievements.push("Captain's Call");
-    let profileHistory = snapshots
-      .filter((snapshot) => snapshot.playerId === player.id)
-      .map((snapshot) => {
-        const row: Record<string, number | string> = {
-          date: snapshot.date.toISOString().slice(0, 10),
-          Total: capital > 0 ? percentGain(Number(snapshot.totalValue), capital) : 0,
-        };
-        const breakdown = snapshot.breakdown as unknown as BreakdownRow[];
-        for (const position of player.positions) {
-          const point = findBreakdownRow(
-            breakdown,
-            historicalAssetIds(position.assetId, actionLog?.lineageByPosition[String(position.positionId)]),
-            hasShorts ? position.positionId : undefined, position.side,
-          );
-          const allocation = position.side === "short" ? point?.allocation ?? position.allocation : position.allocation;
-          row[profileSeriesKey(position)] = point
-            ? positionGainPct(point.value, allocation, position.side)
-            : 0;
-        }
-        return row;
-      });
-    profileHistory = canSee(player.id) ? withReturnBaseline(
-      profileHistory,
-      ["Total", ...player.positions.map(profileSeriesKey)]
-    ) : [];
-    if (race.status === "running") {
-      const live: Record<string, number | string> = {
-        date: "Live",
-        Total: player.gainPct,
-      };
-      for (const position of player.positions) live[profileSeriesKey(position)] = position.gainPct;
-      profileHistory.push(live);
-    }
     return {
       ...player,
       rank,
@@ -367,7 +245,6 @@ export async function GET(req: NextRequest) {
       achievements,
       bestPick: sortedPicks[0] ?? null,
       worstPick: sortedPicks.at(-1) ?? null,
-      profileHistory,
     };
   });
 
@@ -454,6 +331,8 @@ export async function GET(req: NextRequest) {
       daysRemaining: daysRemaining(race.endAt),
       pricesAsOf: pricesAsOf?.toISOString() ?? race.finishedAt?.toISOString() ?? null,
       priceRefreshSeconds: 300,
+      // Newer quotes are on their way; `?wait=1` answers once they are in.
+      ...(priced.refreshing ? { pricesRefreshing: true } : {}),
     },
     players: enrichedPlayers,
     history: showLeagueHistory ? withPortfolioBaseline(

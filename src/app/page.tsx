@@ -296,7 +296,7 @@ export default function Home() {
       )}
 
       {inSeason && !standings ? (
-        <SeasonSkeleton roster={draft.roster} currency={draft.currency} daysRemaining={draft.daysRemaining} matchupWeek={draft.matchupWeek} status={draft.status === "finished" ? "finished" : "running"} />
+        <SeasonSkeleton draft={draft} />
       ) : inSeason && standings ? (
         <SeasonView standings={standings} draft={draft} refreshing={refreshingPrices} onRefresh={() => void refreshPrices()} rootRef={watchSeason} />
       ) : draft.status === "registration" ? (

@@ -9,6 +9,7 @@ import ProfilePanel from "@/components/ProfilePanel";
 import SeasonView, { type Standings } from "@/components/SeasonView";
 import { formatEuropeanDate, formatEuropeanDateTime } from "@/lib/dateFormat";
 import { pollEvery, retryUntilDone } from "@/lib/polling";
+import { endToday, sessionDay } from "@/lib/todayChange";
 
 async function getJson<T>(url: string): Promise<T> {
   // A request that never answers counts as failed, so the next try can start.
@@ -17,10 +18,14 @@ async function getJson<T>(url: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** A minute poll that runs just past midnight is not a tab left open overnight. */
+const HELD_MS = 60 * 60_000;
+const localDay = (time: number) => sessionDay(time / 1000, -new Date(time).getTimezoneOffset() * 60);
+
 export default function Home() {
   const { draft, poll, pickError, beginPick } = useDraftFeed();
   const [standings, setStandings] = useState<Standings | null>(null);
-  const standingsFeed = useRef({ issued: 0, applied: 0, loading: null as Promise<void> | null });
+  const standingsFeed = useRef({ issued: 0, applied: 0, receivedAt: 0, loading: null as Promise<void> | null });
   const [loadFailed, setLoadFailed] = useState(false);
   const [mvpError, setMvpError] = useState("");
   const [refreshingPrices, setRefreshingPrices] = useState(false);
@@ -36,6 +41,7 @@ export default function Home() {
     const next = await getJson<Standings>(`/api/standings${query}`);
     if (request > feed.applied) {
       feed.applied = request;
+      feed.receivedAt = Date.now();
       setStandings(next);
     }
     return next;
@@ -45,6 +51,11 @@ export default function Home() {
   // them, a second request waits for those, so they appear the moment they are in.
   const loadStandings = useCallback(() => {
     const feed = standingsFeed.current;
+    // A tab left open overnight must not call yesterday's change "today" while it waits.
+    const heldFrom = localDay(feed.receivedAt);
+    if (feed.receivedAt > 0 && Date.now() - feed.receivedAt > HELD_MS && heldFrom < localDay(Date.now())) {
+      setStandings((held) => held && { ...held, players: endToday(held.players, heldFrom) });
+    }
     feed.loading ??= (async () => {
       const { race } = await getStandings();
       if (!race.pricesRefreshing) return;

@@ -1,16 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { emptyActionLog, type AppliedSplit } from "@/lib/corporateActions";
 import { clearQuoteCaches } from "@/lib/quoteCache";
 import type { PriceResult } from "@/lib/prices";
-import { dayStartPrice, lastSessionDay, playerToday } from "@/lib/todayChange";
+import { dayStartPrice, endToday, lastSessionDay, playerToday } from "@/lib/todayChange";
 
 const sec = (iso: string) => Date.parse(iso) / 1000;
 const NEW_YORK = -5 * 3600;
 
 const state = vi.hoisted(() => ({
   status: "running", startedAt: "2026-07-01T09:00:00Z", quotes: {} as Record<string, unknown>,
-  splits: {} as Record<string, unknown>, quantity: 10, startPrice: 100, extra: false,
+  splits: {} as Record<string, unknown>, quantity: 10, startPrice: 100, extra: false, type: "equity",
+  pending: null as Promise<void> | null,
 }));
 
 vi.mock("@/lib/raceClock", async (importOriginal) => ({
@@ -28,11 +29,11 @@ vi.mock("@/lib/applyCorporateActions", () => ({
 }));
 vi.mock("@/lib/prices", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/prices")>(),
-  getPrices: async () => new Map(Object.entries(state.quotes).map(([symbol, quote]) => [`yahoo:${symbol}`, quote])),
+  getPrices: async () => (await state.pending, new Map(Object.entries(state.quotes).map(([symbol, quote]) => [`yahoo:${symbol}`, quote]))),
 }));
 vi.mock("@/lib/data", () => {
   const row = (id: number, symbol: string, extra: object) => ({ id, playerId: 1, assetId: id, allocation: 1000, quantity: 10, startPrice: 100,
-    pickIndex: id, side: "long", isMvp: false, asset: { id, symbol, name: symbol, type: "equity", priceSource: "yahoo", sourceId: symbol, quoteCurrency: "USD" }, ...extra });
+    pickIndex: id, side: "long", isMvp: false, asset: { id, symbol, name: symbol, type: state.type, priceSource: "yahoo", sourceId: symbol, quoteCurrency: "USD" }, ...extra });
   return {
     getPlayersWithPositions: async () => [{ id: 1, name: "Ada", strategy: "", color: "#000", positions: [
       row(1, "MVP", { isMvp: true, quantity: state.quantity, startPrice: state.startPrice }),
@@ -46,7 +47,7 @@ vi.mock("@/lib/data", () => {
 
 const { GET } = await import("@/app/api/standings/route");
 type Row = { todayChange: number | null; todayPct: number | null; lastSession: string | null; currentValue: number;
-  positions: { symbol: string; todayGainPct: number | null }[] };
+  positions: { symbol: string; todayGainPct: number | null; lastSession?: string }[] };
 async function ada(): Promise<Row> {
   const response = await GET(new NextRequest("http://localhost/api/standings"));
   return (await response.json() as { players: Row[] }).players[0];
@@ -56,7 +57,7 @@ const quote = (price: number, previousClose?: number, marketTime = Date.now() / 
 
 beforeEach(() => {
   clearQuoteCaches();
-  Object.assign(state, { status: "running", startedAt: "2026-07-01T09:00:00Z", splits: {}, quantity: 10, startPrice: 100,
+  Object.assign(state, { status: "running", startedAt: "2026-07-01T09:00:00Z", splits: {}, quantity: 10, startPrice: 100, type: "equity", pending: null,
     quotes: { MVP: quote(120, 110), LONG: quote(90, 100), SHRT: quote(130, 120) } });
 });
 
@@ -154,4 +155,76 @@ it("does not count crypto as an open market, nor a book of only crypto as a clos
   expect(lastSessionDay([friday, crypto], now)).toBe("2026-07-03");
   expect(lastSessionDay([crypto], now)).toBeNull();
   expect(lastSessionDay([friday], new Date("2026-07-03T22:00:00Z"))).toBeNull();
+});
+
+describe("saved quotes from an earlier session, while the refresh is running", () => {
+  // Thursday evening, after New York closed, and Friday morning before anything traded.
+  const evening = new Date("2026-07-09T21:30:00Z"), morning = new Date("2026-07-10T08:30:00Z");
+  const trade = (price: number, previousClose: number, at?: Date): PriceResult =>
+    ({ price, previousClose, ...(at ? { marketTime: at.getTime() / 1000, gmtOffset: 0 } : {}) });
+  const book = (at?: Date) => ({ MVP: trade(120, 110, at), LONG: trade(100, 100, at), SHRT: trade(130, 130, at) });
+  let refresh = Promise.withResolvers<void>();
+  const saveThenOpenNextMorning = async (saved: Record<string, PriceResult>) => {
+    state.quotes = saved;
+    expect((await ada()).lastSession).toBeNull();
+    // The refresh started by the next visitor does not answer until the test lets it.
+    state.pending = refresh.promise;
+    vi.setSystemTime(morning);
+    const response = await (await GET(new NextRequest("http://localhost/api/standings"))).json() as { race: { pricesRefreshing?: boolean }; players: Row[] };
+    expect(response.race.pricesRefreshing).toBe(true);
+    return response.players[0];
+  };
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(evening); refresh = Promise.withResolvers(); });
+  afterEach(async () => {
+    // Let the refresh end, or the next test would join it.
+    refresh.resolve();
+    await GET(new NextRequest("http://localhost/api/standings?wait=1"));
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["stocks", "equity", evening],
+    ["only crypto", "crypto", evening],
+    ["a feed without trade times", "equity", undefined],
+  ])("names yesterday for %s", async (_, type, at) => {
+    state.type = type;
+    const row = await saveThenOpenNextMorning(book(at));
+    expect(row).toMatchObject({ lastSession: "2026-07-09" });
+    expect(row.todayChange).toBeCloseTo(200);
+    expect(row.positions[0].lastSession).toBe("2026-07-09");
+  });
+
+  it("still starts the race's first day at the start price when the feed has no trade times", async () => {
+    state.startedAt = "2026-07-09T09:00:00Z";
+    const row = await saveThenOpenNextMorning(book());
+    expect(row.todayChange).toBeCloseTo(row.currentValue - 3000);
+  });
+
+  it("says today again once the new quotes are in", async () => {
+    await saveThenOpenNextMorning(book(evening));
+    state.quotes = book(morning);
+    refresh.resolve();
+    const response = await GET(new NextRequest("http://localhost/api/standings?wait=1"));
+    const row = (await response.json() as { players: Row[] }).players[0];
+    expect(row.lastSession).toBeNull();
+    expect(row.positions[0]).not.toHaveProperty("lastSession");
+  });
+});
+
+it("does not date the day by cash, and dates crypto by its own quote", () => {
+  const sunday = new Date("2026-07-05T08:00:00Z"), saturday = new Date("2026-07-04T22:00:00Z");
+  const friday = { type: "equity", marketTime: sec("2026-07-03T20:00:00Z"), gmtOffset: NEW_YORK };
+  const crypto = { type: "crypto", marketTime: saturday.getTime() / 1000, gmtOffset: 0 };
+  expect(lastSessionDay([friday, crypto, { type: "cash" }], sunday, saturday)).toBe("2026-07-03");
+  expect(lastSessionDay([crypto, { type: "cash" }], sunday, saturday)).toBe("2026-07-04");
+  expect(lastSessionDay([{ type: "cash" }], sunday, saturday)).toBeNull();
+});
+
+it("dates standings held since an earlier day, and keeps the days they already name", () => {
+  const [today, thursday] = endToday([
+    { lastSession: null, positions: [{}] },
+    { lastSession: "2026-07-02", positions: [{ lastSession: "2026-07-01" }, {}] },
+  ], "2026-07-03");
+  expect(today).toEqual({ lastSession: "2026-07-03", positions: [{ lastSession: "2026-07-03" }] });
+  expect(thursday).toEqual({ lastSession: "2026-07-02", positions: [{ lastSession: "2026-07-01" }, { lastSession: "2026-07-02" }] });
 });

@@ -68,3 +68,14 @@ it("expands accessibly, sorts the phone list, and keeps every note on a holding"
   expect(items()[0]).toContain("ACME");
   expect(sort.getAttribute("aria-pressed")).toBe("true");
 });
+
+it("names the day of each holding on its own, so one open market does not turn another's last session into today", async () => {
+  await show([player(1, 3000, { positions: [
+    position(1, "OPEN"), position(2, "SHUT", { lastSession: "2026-12-24" }), position(3, "COIN", { type: "crypto", lastSession: "2026-12-23" }),
+  ] })]);
+  await act(() => rows()[0].click());
+  const item = (symbol: string) => [...container.querySelectorAll("li")].find((li) => li.textContent!.includes(symbol))!.textContent;
+  expect(item("OPEN")).toContain("+1.00% today");
+  expect(item("SHUT")).toContain("+1.00% Thu");
+  expect(item("COIN")).toContain("+1.00% Wed");
+});

@@ -8,7 +8,7 @@ import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
 import { sourceKey, type PriceAsset } from "@/lib/prices";
 import { percentGain } from "@/lib/valuation";
 import { logoUrlForSymbol } from "@/lib/logos";
-import { dayStartPrice, lastSessionDay, playerToday, type QuoteSession } from "@/lib/todayChange";
+import { dayStartPrice, endedSession, lastSessionDay, playerToday, type QuoteSession } from "@/lib/todayChange";
 import {
   findBreakdownRow,
   historicalAssetIds,
@@ -96,6 +96,8 @@ export async function GET(req: NextRequest) {
   const capital = Number(race.startingCapital);
 
   const now = new Date();
+  // Saved quotes can be from last evening: their day is not the day of this request.
+  const quotedAt = pricesAsOf ?? now;
   const unsortedRows = players.map((player) => {
     const showMvp = canSee(player.id);
     const latestSnapshot = latestSnapshotByPlayer.get(player.id);
@@ -119,6 +121,7 @@ export async function GET(req: NextRequest) {
         let priceBasis: PriceBasis = "start";
         let previousClose: number | undefined;
         let hint: string | null = null;
+        let lastSession: string | null = null;
         if (race.status === "running") {
           const quote = resolvePositionQuote({
             live,
@@ -141,9 +144,10 @@ export async function GET(req: NextRequest) {
           const session: QuoteSession = live && "price" in live ? live : {};
           sessions.push({ type: position.asset.type, marketTime: session.marketTime, gmtOffset: session.gmtOffset });
           previousClose = dayStartPrice({
-            quote, session, startPrice, startedAt: race.startedAt, now,
+            quote, session, startPrice, startedAt: race.startedAt, now: quotedAt,
             splits: actionLog?.appliedSplitsByPosition[key],
           });
+          if (priceBasis === "live") lastSession = endedSession(session, quotedAt, now);
           if (pricingStatus === "unpriced") {
             stale = true;
             // Successful quotes always match the ticker; a redirect arrives as a failure carrying the other symbol.
@@ -187,6 +191,7 @@ export async function GET(req: NextRequest) {
           currentPrice,
           value: valued.value,
           todayGainPct: valued.todayGainPct,
+          ...(showMvp && lastSession ? { lastSession } : {}),
           marketGainPct: valued.marketGainPct,
           gainPct: valued.gainPct,
           ...(showMvp ? { isMvp } : {}),
@@ -206,7 +211,7 @@ export async function GET(req: NextRequest) {
       gainPct: capital > 0 ? percentGain(currentValue, capital) : 0,
       // A change that carries the doubled MVP or the short would give them away before the reveal.
       ...(race.status === "running" && showMvp
-        ? { ...playerToday(positions.map(({ value }, index) => ({ value, dayStartValue: dayStart[index] }))), lastSession: lastSessionDay(sessions, now) }
+        ? { ...playerToday(positions.map(({ value }, index) => ({ value, dayStartValue: dayStart[index] }))), lastSession: lastSessionDay(sessions, now, quotedAt) }
         : { todayChange: null, todayPct: null, lastSession: null }),
       ...(showMvp ? { stale } : {}),
       positions,

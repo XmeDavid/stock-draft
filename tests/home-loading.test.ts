@@ -8,7 +8,7 @@ import type { Standings } from "@/components/SeasonView";
 vi.mock("@/components/SeasonView", () => ({
   default: ({ standings, refreshing, onRefresh, rootRef }: {
     standings: Standings; refreshing: boolean; onRefresh: () => void; rootRef: Ref<HTMLButtonElement>;
-  }) => createElement("button", { ref: rootRef, onClick: onRefresh, id: "season" }, `${standings.race.pricesAsOf}${refreshing ? " refreshing" : ""}`),
+  }) => createElement("button", { ref: rootRef, onClick: onRefresh, id: "season" }, `${standings.race.pricesAsOf}${refreshing ? " refreshing" : ""}${standings.players?.[0]?.lastSession ? ` of ${standings.players[0].lastSession}` : ""}`),
 }));
 
 let stamp = 0;
@@ -81,4 +81,19 @@ it("keeps asking for the draft in a hidden tab until the race runs", async () =>
   await act(async () => root.render(createElement(Home)));
   await advance(10_000);
   expect(requested.length).toBeGreaterThanOrEqual(5);
+});
+
+it("names the day of a held answer when a tab is shown again the next morning, until the new answer is in", async () => {
+  vi.setSystemTime(new Date(2026, 6, 9, 21));
+  const held = (time: string) => ({ ...standings(time), players: [{ lastSession: null, positions: [] }] });
+  answers["/api/standings"] = () => held("21:00");
+  await act(async () => root.render(createElement(Home)));
+  expect(season()).toBe("21:00");
+  const next = Promise.withResolvers<unknown>();
+  answers["/api/standings"] = () => next.promise;
+  vi.setSystemTime(new Date(2026, 6, 10, 9));
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(season()).toBe("21:00 of 2026-07-09");
+  await act(async () => next.resolve(held("9:00")));
+  expect(season()).toBe("9:00");
 });

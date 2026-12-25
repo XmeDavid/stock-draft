@@ -74,7 +74,7 @@ export default function PlayerHistory({ player }: { player: Player }) {
         <ProfileChart history={[live]} symbols={symbols} playerColor={player.color} />
       </div>
       {entry?.failed ? (
-        <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 border-t border-gray-200 p-4 text-center text-sm dark:border-gray-800">
+        <div role="alert" className="absolute inset-0 flex flex-col items-center gap-3 border-t border-gray-200 px-4 py-10 text-center text-sm dark:border-gray-800">
           <p className="text-gray-500">Could not load the pick history.</p>
           <button
             type="button"

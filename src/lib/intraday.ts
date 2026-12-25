@@ -1,6 +1,6 @@
 import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
 import { readActionLogOrReport } from "@/lib/applyCorporateActions";
-import { historicalAssetIds, lastKnownPriceFor, type SnapshotHistory } from "@/lib/corporateActions";
+import { historicalAssetIds, lastKnownPriceFor, splitsFromChart, unappliedSplits, type SnapshotHistory, type YahooSplit } from "@/lib/corporateActions";
 import { readQuoteCache, shareFlight, writeQuoteCache } from "@/lib/quoteCache";
 import { eachInParallel, fetchOptions, sourceKey, type PriceAsset } from "@/lib/prices";
 import { getRace } from "@/lib/race";
@@ -72,10 +72,10 @@ export function buildIntradayHistory(
   });
 }
 
-async function yahooIntradaySeries(ticker: string, range: IntradayRange): Promise<SeriesPoint[]> {
+async function yahooIntradaySeries(ticker: string, range: IntradayRange): Promise<{ points: SeriesPoint[]; splits: YahooSplit[] }> {
   const path = encodeURIComponent(ticker).replace(/%3D/g, "=");
   const params = range === "1d" ? "interval=5m&range=1d" : "interval=30m&range=5d";
-  const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${path}?${params}`, fetchOptions());
+  const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${path}?${params}&events=split`, fetchOptions());
   if (!res.ok) throw new Error(`yahoo ${ticker}: HTTP ${res.status}`);
   const data = await res.json() as {
     chart?: { result?: Array<{ timestamp?: number[]; indicators?: { quote?: Array<{ close?: (number | null)[] }> } }> };
@@ -87,7 +87,7 @@ async function yahooIntradaySeries(ticker: string, range: IntradayRange): Promis
     typeof closes[i] === "number" ? [{ t: t * 1000, price: closes[i] }] : []
   );
   if (points.length === 0) throw new Error(`yahoo ${ticker}: empty intraday series`);
-  return points;
+  return { points, splits: splitsFromChart(data) };
 }
 
 async function coingeckoIntradaySeries(id: string, currency: string, range: IntradayRange): Promise<SeriesPoint[]> {
@@ -172,14 +172,15 @@ async function buildIntraday(
   await eachInParallel(fxCurrencies, async (currency) => {
     try {
       // "EURUSD=X" quotes USD per EUR, so dividing converts USD prices into EUR.
-      const series = await yahooIntradaySeries(`${race.currency}${currency}=X`, range);
-      fxOnGrid.set(currency, resampleOnGrid(series, grid));
+      const { points } = await yahooIntradaySeries(`${race.currency}${currency}=X`, range);
+      fxOnGrid.set(currency, resampleOnGrid(points, grid));
     } catch {
       degraded = true;
     }
   });
 
   const pricesByAsset = new Map<string, number[]>();
+  const splitsByAsset = new Map<string, YahooSplit[]>();
   await eachInParallel(assetByKey, async ([key, asset]) => {
     try {
       if (asset.priceSource === "none") {
@@ -191,7 +192,9 @@ async function buildIntraday(
         pricesByAsset.set(key, resampleOnGrid(series, grid));
         return;
       }
-      const raw = resampleOnGrid(await yahooIntradaySeries(asset.sourceId, range), grid);
+      const { points, splits } = await yahooIntradaySeries(asset.sourceId, range);
+      splitsByAsset.set(key, splits);
+      const raw = resampleOnGrid(points, grid);
       if (asset.quoteCurrency === race.currency) {
         pricesByAsset.set(key, raw);
         return;
@@ -214,6 +217,13 @@ async function buildIntraday(
       const quantity = position.quantity ?? 0;
       const effectiveAt = log?.effectiveAtByPosition[key];
       const settled = position.asset.priceSource === "none" && effectiveAt !== undefined;
+      const assetKey = sourceKey(position.asset as PriceAsset);
+      const splitsAfter = log?.splitsAfterByPosition[key] ?? (race.startedAt?.getTime() ?? 0) / 1000;
+      if (unappliedSplits(splitsByAsset.get(assetKey) ?? [], splitsAfter, log?.appliedSplitsByPosition[key]).length > 0) {
+        // The series is already in new shares and the holding is not: hold at the last known price until it is.
+        pricesByAsset.delete(assetKey);
+        degraded = true;
+      }
       const markHistory = settled
         ? history.filter(({ capturedAt }) => capturedAt && capturedAt.getTime() < effectiveAt * 1000)
         : history;
@@ -226,7 +236,7 @@ async function buildIntraday(
         effectiveAt,
       });
       return {
-        assetKey: sourceKey(position.asset as PriceAsset),
+        assetKey,
         quantity,
         allocation: position.allocation,
         isMvp: position.isMvp,

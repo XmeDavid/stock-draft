@@ -14,9 +14,9 @@ export function sessionDay(unixSec: number, gmtOffset = 0): string {
   return new Date((unixSec + gmtOffset) * 1000).toISOString().slice(0, 10);
 }
 
-/** The exchange day of a holding's price, or null when it has none: cash, crypto, or a feed that does not say. */
+/** The exchange day of a holding's price, or null when it has none: cash, or a feed that does not say. */
 export function tradingDay({ type, marketTime, gmtOffset }: { type: string } & QuoteSession): string | null {
-  return type === "cash" || type === "crypto" || marketTime === undefined ? null : sessionDay(marketTime, gmtOffset);
+  return type === "cash" || marketTime === undefined ? null : sessionDay(marketTime, gmtOffset);
 }
 
 const SPLIT_WINDOW_SEC = 36 * 60 * 60;
@@ -64,7 +64,8 @@ export function dayStartPrice({ quote, session, startPrice, startedAt, splits = 
  * a sum over the rest would look complete and be wrong.
  *
  * The number is about the latest trading day among the holdings. On a Monday morning in Europe
- * a New York price is still Friday's, so that holding counts as unchanged until it trades.
+ * a New York price is still Friday's, so that holding counts as unchanged until it trades. The
+ * same goes for shares next to crypto, which trades every day, over a weekend.
  */
 export function playerToday(holdings: { value: number; dayStartValue: number | null; day?: string | null }[]): {
   todayChange: number | null;
@@ -95,14 +96,13 @@ export function endedSession({ marketTime, gmtOffset }: QuoteSession, quotedAt: 
 /**
  * The day the numbers are really about when no holding has a price from today (a weekend, a
  * holiday, early morning, or saved quotes from last evening), or null when they are today's.
- * Crypto never closes, so it does not turn a Saturday into a trading day; it only decides
- * for a player who holds nothing with a trading day.
+ * Holdings from a feed that gives no trade time only decide when no other holding has a day.
  */
 export function lastSessionDay(holdings: ({ type: string } & QuoteSession)[], now: Date, quotedAt = now): string | null {
   const market = holdings.filter(({ type }) => type !== "cash");
-  const exchange = market.filter((holding) => tradingDay(holding) !== null);
+  const dated = market.filter((holding) => tradingDay(holding) !== null);
   let latest: string | null = null;
-  for (const holding of exchange.length > 0 ? exchange : market) {
+  for (const holding of dated.length > 0 ? dated : market) {
     const day = endedSession(holding, quotedAt, now);
     if (day === null) return null;
     if (latest === null || day > latest) latest = day;

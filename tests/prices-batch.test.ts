@@ -52,7 +52,7 @@ it("fails only the assets that need a missing exchange rate, and keeps each asse
   expect(requested.filter((ticker) => ticker === "EURUSD=X")).toHaveLength(1);
 });
 
-it("turns a previous close into the race currency at the rate that day started with", async () => {
+it("counts only the exchange rate's move during the holding's own session", async () => {
   const sec = (iso: string) => Date.parse(iso) / 1000;
   const NEW_YORK = -5 * 3600;
   let marketTime: number | undefined = sec("2027-01-11T20:00:00Z");
@@ -62,10 +62,13 @@ it("turns a previous close into the race currency at the rate that day started w
     ? { meta: { regularMarketPrice: 2, gmtoffset: 0 }, timestamp: ["07", "08", "11"].map((day) => sec(`2027-01-${day}T00:00:00Z`)), indicators: { quote: [{ close: closes }] } }
     : { meta: { regularMarketPrice: 100, chartPreviousClose: 80, gmtoffset: NEW_YORK, ...(marketTime ? { regularMarketTime: marketTime } : {}) } };
   const point = async () => (await getPrices([stock("US", "USD")], "EUR")).get("yahoo:US");
-  // Monday's session starts at Friday's rate, Friday's at Thursday's.
+  // Monday's session starts at Friday's rate and is still running.
   expect(await point()).toMatchObject({ price: 50, previousClose: 50 });
+  // Friday's went from 80 at 1.25 to 100 at 1.6, whatever the rate has done on Monday.
   marketTime = sec("2027-01-08T20:00:00Z");
-  expect(await point()).toMatchObject({ price: 50, previousClose: 64 });
+  const friday = await point() as { price: number; previousClose: number };
+  expect(friday.price).toBe(50);
+  expect(friday.price / friday.previousClose).toBeCloseTo((100 / 1.6) / (80 / 1.25), 10);
   // A missing close falls back to the day before it; no earlier day or no trade time leaves the rate unchanged.
   closes = [1.25, null, 2];
   marketTime = sec("2027-01-11T20:00:00Z");
@@ -73,5 +76,12 @@ it("turns a previous close into the race currency at the rate that day started w
   marketTime = sec("2027-01-07T20:00:00Z");
   expect(await point()).toMatchObject({ previousClose: 40 });
   marketTime = undefined;
+  expect(await point()).toMatchObject({ previousClose: 40 });
+  // Today has no close yet, and crypto trades on days the rate does not: both end at the rate of now.
+  closes = [1.25, 1.6, null];
+  marketTime = sec("2027-01-11T20:00:00Z");
+  expect(await point()).toMatchObject({ previousClose: 50 });
+  marketTime = sec("2027-01-16T20:00:00Z");
+  closes = [1.25, 1.6, 2];
   expect(await point()).toMatchObject({ previousClose: 40 });
 });

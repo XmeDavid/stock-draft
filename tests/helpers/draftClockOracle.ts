@@ -134,7 +134,8 @@ export class DraftTimeline {
 
   liveAccounts(now: number): Account[] {
     const turn = this.turn;
-    const elapsed = turn ? this.elapsedAt(turn, now) : 0;
+    // A pick being checked shows what `record` will charge for it: the time until it arrived.
+    const elapsed = turn ? this.elapsedAt(turn, this.holdsTurn(now) ? this.pending!.receivedAt : now) : 0;
     return this.accounts.map((account) => {
       if (account.playerId !== turn?.playerId || account.bankMs === null) return account;
       return turn.phase === "main"

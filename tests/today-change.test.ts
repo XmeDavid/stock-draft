@@ -154,7 +154,7 @@ it("counts a holding that has not traded yet on the latest trading day as unchan
   // Tokyo's Monday is over by the time New York opens on that same Monday.
   const tokyo = tradingDay({ type: "equity", marketTime: sec("2026-07-06T06:00:00Z"), gmtOffset: 9 * 3600 });
   const crypto = tradingDay({ type: "crypto", marketTime: sec("2026-07-06T09:00:00Z") });
-  expect([monday, friday, tokyo, crypto]).toEqual(["2026-07-06", "2026-07-03", "2026-07-06", null]);
+  expect([monday, friday, tokyo, crypto]).toEqual(["2026-07-06", "2026-07-03", "2026-07-06", "2026-07-06"]);
   const europe = { value: 1010, dayStartValue: 1000, day: monday }, newYork = { value: 1100, dayStartValue: 1000, day: friday };
   expect(playerToday([europe, newYork])).toEqual({ todayChange: 10, todayPct: 10 / 2100 * 100 });
   expect(playerToday([newYork])).toMatchObject({ todayChange: 100 });
@@ -162,12 +162,17 @@ it("counts a holding that has not traded yet on the latest trading day as unchan
   expect(playerToday([europe, { ...newYork, dayStartValue: null }])).toMatchObject({ todayChange: null });
 });
 
-it("does not count crypto as an open market, nor a book of only crypto as a closed one", () => {
+it("gives a Saturday to crypto alone: Friday's move in the shares is not added to it", () => {
   const now = new Date("2026-07-04T12:00:00Z");
   const friday = { type: "equity", marketTime: sec("2026-07-03T20:00:00Z"), gmtOffset: NEW_YORK };
   const crypto = { type: "crypto", marketTime: sec("2026-07-04T11:59:00Z"), gmtOffset: 0 };
-  expect(lastSessionDay([friday, crypto], now)).toBe("2026-07-03");
+  expect(lastSessionDay([friday, crypto], now)).toBeNull();
+  expect(playerToday([
+    { value: 1100, dayStartValue: 1000, day: tradingDay(friday) },
+    { value: 1005, dayStartValue: 1000, day: tradingDay(crypto) },
+  ])).toMatchObject({ todayChange: 5 });
   expect(lastSessionDay([crypto], now)).toBeNull();
+  expect(lastSessionDay([friday], now)).toBe("2026-07-03");
   expect(lastSessionDay([friday], new Date("2026-07-03T22:00:00Z"))).toBeNull();
 });
 
@@ -229,7 +234,8 @@ it("does not date the day by cash, and dates crypto by its own quote", () => {
   const sunday = new Date("2026-07-05T08:00:00Z"), saturday = new Date("2026-07-04T22:00:00Z");
   const friday = { type: "equity", marketTime: sec("2026-07-03T20:00:00Z"), gmtOffset: NEW_YORK };
   const crypto = { type: "crypto", marketTime: saturday.getTime() / 1000, gmtOffset: 0 };
-  expect(lastSessionDay([friday, crypto, { type: "cash" }], sunday, saturday)).toBe("2026-07-03");
+  expect(lastSessionDay([friday, { type: "cash" }], sunday, saturday)).toBe("2026-07-03");
+  expect(lastSessionDay([friday, crypto, { type: "cash" }], sunday, saturday)).toBe("2026-07-04");
   expect(lastSessionDay([crypto, { type: "cash" }], sunday, saturday)).toBe("2026-07-04");
   expect(lastSessionDay([{ type: "cash" }], sunday, saturday)).toBeNull();
 });

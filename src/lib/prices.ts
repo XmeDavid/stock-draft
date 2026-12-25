@@ -224,11 +224,11 @@ export async function searchTickers(query: string): Promise<TickerSearchResult[]
   return groupTickerListings(listings, q);
 }
 
-/** What one unit of a currency is worth in the race currency: now, and when a trading day began. */
-type Rate = { now: number; before: (session: QuoteSession) => number };
+/** What one unit of a currency is worth in the race currency: now, and how much that changed over one trading day. */
+type Rate = { now: number; move: (session: QuoteSession) => number };
 
 async function fxRate(from: string, to: string): Promise<Rate> {
-  if (from === to) return { now: 1, before: () => 1 };
+  if (from === to) return { now: 1, move: () => 1 };
   // Yahoo FX ticker "EURUSD=X" = how many USD per 1 EUR. Five days reach back past a weekend and a holiday.
   const ticker = `${to}${from}=X`;
   const { meta = {}, timestamp = [], indicators } = await yahooChart(ticker, "interval=1d&range=5d");
@@ -238,10 +238,14 @@ async function fxRate(from: string, to: string): Promise<Rate> {
   const closes = timestamp.map((time, index) => ({ day: sessionDay(time, offset), close: indicators?.quote?.[0]?.close?.[index] }));
   return {
     now: 1 / price,
-    // Without an earlier close the rate counts as unchanged.
-    before: ({ marketTime, gmtOffset }) => {
-      const day = marketTime === undefined ? "" : sessionDay(marketTime, gmtOffset);
-      return 1 / (closes.findLast((row) => row.day < day && row.close)?.close ?? price);
+    move: ({ marketTime, gmtOffset }) => {
+      if (marketTime === undefined) return 1;
+      const day = sessionDay(marketTime, gmtOffset);
+      const closeOf = (included: (row: { day: string }) => boolean) => closes.findLast((row) => included(row) && row.close)?.close;
+      // The newest row is still moving, so a session as new as that ends at the price of now.
+      const end = day >= (closes.at(-1)?.day ?? "") ? price : closeOf((row) => row.day <= day) ?? price;
+      // Without an earlier close the rate counts as unchanged.
+      return (closeOf((row) => row.day < day) ?? end) / end;
     },
   };
 }
@@ -274,8 +278,9 @@ async function getPricePoint(
   const rate = await rateFrom(asset.quoteCurrency);
   return {
     price: raw.price * rate.now,
-    // Each side at its own day's rate: the change is what the holding did in the race currency.
-    ...(raw.previousClose === undefined ? {} : { previousClose: raw.previousClose * rate.before(raw) }),
+    // The change is what the holding did in the race currency during its own session. On a Monday
+    // morning that is still Friday, so Monday's rate move is not part of it.
+    ...(raw.previousClose === undefined ? {} : { previousClose: raw.previousClose * rate.now / rate.move(raw) }),
     ...(raw.quotedSymbol ? { quotedSymbol: raw.quotedSymbol } : {}),
     ...(raw.splits ? { splits: raw.splits } : {}),
     ...(raw.marketTime === undefined ? {} : { marketTime: raw.marketTime }),

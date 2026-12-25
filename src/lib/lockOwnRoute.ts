@@ -16,7 +16,10 @@ export function lockOwnRoute(kind: "MVP" | "short", lock: (selection: DraftSelec
       }
       // The cookie decides whose choice it is. The page says who made it, because the lock is final
       // and another tab may have logged someone else in since.
-      if (body.playerId !== undefined && body.playerId !== playerId) {
+      if (body.playerId === undefined) {
+        return NextResponse.json({ error: "This page is out of date. Reload it and choose again." }, { status: 409 });
+      }
+      if (body.playerId !== playerId) {
         return NextResponse.json({ error: "Someone else is logged in here now. Nothing was locked." }, { status: 409 });
       }
       return NextResponse.json(await lock({ playerId, symbol: body.symbol }));

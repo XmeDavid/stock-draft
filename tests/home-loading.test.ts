@@ -138,4 +138,10 @@ it("says who chose a secret MVP or short, so it cannot be locked for the next ac
   for (const symbol of ["PICK1", "PICK2"]) { await press(symbol); await press(`Lock ${symbol}`); }
   expect(sent).toEqual([["/api/draft/mvp", { symbol: "PICK1", playerId: 1 }], ["/api/draft/short", { symbol: "PICK2", playerId: 1 }]]);
   expect(container.textContent!.match(/Nothing was locked/g)).toHaveLength(2);
+  // The next account starts without the refusal of the last one's choices.
+  const first = answers["/api/draft"];
+  answers["/api/draft"] = () => ({ ...first() as object, yourPlayerId: 2 });
+  await advance(2_000);
+  expect(container.textContent).toContain("logged in as Seat 2");
+  expect(container.textContent).not.toContain("Nothing was locked");
 });

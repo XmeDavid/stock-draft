@@ -26,8 +26,10 @@ it("locks an MVP only for the player who chose it, also after another login in t
     method: "POST", headers: { cookie: `${PLAYER_COOKIE}=${signToken({ playerId: 7 }, "test-key")}` }, body: JSON.stringify(body),
   }));
   expect((await choose({ symbol: "AAA", playerId: 3 })).status).toBe(409);
+  // A page opened before this check does not say who chose.
+  const old = await choose({ symbol: "AAA" });
+  expect([old.status, (await old.json()).error]).toEqual([409, "This page is out of date. Reload it and choose again."]);
   expect(chooseMvp).not.toHaveBeenCalled();
-  // A page opened before this check says nothing about who chose.
-  for (const body of [{ symbol: "AAA", playerId: 7 }, { symbol: "AAA" }]) expect((await choose(body)).status).toBe(200);
+  expect((await choose({ symbol: "AAA", playerId: 7 })).status).toBe(200);
   expect(chooseMvp).toHaveBeenCalledWith({ playerId: 7, symbol: "AAA" });
 });

@@ -78,6 +78,7 @@ export default function Home() {
     const accepted = await poll(() => getJson<DraftState>("/api/draft"));
     if (!accepted) return;
     const { next, previous } = accepted;
+    if (!previous) setMvpError(""); // It was said to the account that was here before.
     // Drop an unseen reveal on your turn, or it would pop up late when your turn is paused or times out.
     if (next.yourTurn) setRevealPick(null);
     else if (previous && next.picks.length > previous.picks.length && next.status === "drafting") {

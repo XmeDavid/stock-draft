@@ -4,11 +4,11 @@ import { lockedRosterIds, mvpRevealed, selectionVisibility } from "@/lib/mvpReve
 import { shortTargets } from "@/lib/shortTargets";
 import { getSnapshotsWithPlayers } from "@/lib/data";
 import { getRace } from "@/lib/race";
-import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
+import { advanceRaceClock, daysRemaining, snapshotHours } from "@/lib/raceClock";
 import { sourceKey, type PriceAsset } from "@/lib/prices";
 import { percentGain } from "@/lib/valuation";
 import { logoUrlForSymbol } from "@/lib/logos";
-import { dayStartPrice, endedSession, lastSessionDay, playerToday, type QuoteSession } from "@/lib/todayChange";
+import { dayStartPrice, endedSession, lastSessionDay, playerToday, tradingDay, type QuoteSession } from "@/lib/todayChange";
 import {
   findBreakdownRow,
   historicalAssetIds,
@@ -213,7 +213,7 @@ export async function GET(req: NextRequest) {
       gainPct: capital > 0 ? percentGain(currentValue, capital) : 0,
       // A change that carries the doubled MVP or the short would give them away before the reveal.
       ...(race.status === "running" && showMvp
-        ? { ...playerToday(positions.map(({ value }, index) => ({ value, dayStartValue: dayStart[index] }))), lastSession: lastSessionDay(sessions, now, quotedAt) }
+        ? { ...playerToday(positions.map(({ value }, index) => ({ value, dayStartValue: dayStart[index], day: tradingDay(sessions[index]) }))), lastSession: lastSessionDay(sessions, now, quotedAt) }
         : { todayChange: null, todayPct: null, lastSession: null }),
       ...(showMvp ? { stale } : {}),
       positions,
@@ -274,7 +274,9 @@ export async function GET(req: NextRequest) {
   const weeklyMatchups = race.startedAt
     ? buildWeeklyMatchups(
         enrichedPlayers.map(({ id, name }) => ({ id, name })),
-        race.status === "running" && hasShorts ? withLiveValues(points, liveValues, race.startedAt) : points,
+        race.status === "running" && hasShorts ? withLiveValues(points, liveValues, race.startedAt, {
+          savedAt: snapshots.at(-1)?.capturedAt, finalHour: snapshotHours().at(-1)!,
+        }) : points,
         race.startedAt,
         through, hasShorts, capital
       )

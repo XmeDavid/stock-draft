@@ -186,7 +186,7 @@ describe("draft board labels", () => {
   });
 
   it("keeps a player's own locked MVP off the board until the reveal, but not from the admin", () => {
-    const pick = { pickIndex: 0, playerId: 1, symbol: "BLUE", name: "Blue Corp", type: "equity", logoUrl: "/logo.png", isMvp: true };
+    const pick = { id: 1, pickIndex: 0, playerId: 1, symbol: "BLUE", name: "Blue Corp", type: "equity", logoUrl: "/logo.png", isMvp: true };
     const drafted = { ...draft, status: "drafted", clock: null, currentPlayerId: null, yourTurn: false, picks: [pick] };
     const board = (state: DraftState, adminMvp = false) => {
       const html = renderToStaticMarkup(createElement(DraftBoard, { draft: state, onPick: () => {}, adminMvp }));

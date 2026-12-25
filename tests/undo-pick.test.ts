@@ -19,7 +19,7 @@ function state(clock: DraftClock, now: number, patch: Partial<DraftState> = {}):
     picksPerPlayer: 1, perPickAmount: 1000, scheduledStartAt: null, endAt: null, daysRemaining: null, matchupWeek: null,
     mvpLockedCount: 0, mvpPlayerIds: [], mvpRevealed: false, yourMvpSymbol: null,
     shortLockedCount: 0, shortPlayerIds: [], yourShortSymbol: null, shorts: [],
-    picks: symbols.slice(0, made).map((symbol, pickIndex) => ({ pickIndex, playerId: pickIndex + 1, symbol, name: symbol,
+    picks: symbols.slice(0, made).map((symbol, pickIndex) => ({ id: pickIndex + 1, pickIndex, playerId: pickIndex + 1, symbol, name: symbol,
       type: "equity", logoUrl: "", isMvp: false })),
     ...patch,
   };
@@ -79,7 +79,16 @@ it("names the pick, asks first, and drops the question when another pick becomes
 
   await act(() => button("Undo pick 2: Seat 2, TSLA")!.click());
   await act(() => button("Undo this pick")!.click());
-  expect(onUndo).toHaveBeenCalledExactlyOnceWith(1, "pick 2: Seat 2, TSLA");
+  expect(onUndo).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 2, pickIndex: 1 }), "pick 2: Seat 2, TSLA");
+});
+
+it("drops the question when the same company was undone and picked again", async () => {
+  const last = state(pauseClock(pickAt(start, 1000), 1200), 1300);
+  await show(last);
+  await act(() => button("Undo pick 1")!.click());
+  expect(button("Undo this pick")).toBeDefined();
+  await show({ ...last, picks: [{ ...last.picks[0], id: 9 }] });
+  expect(button("Undo this pick")).toBeUndefined();
 });
 
 it("offers nothing before the first pick and no undo once a choice is locked", async () => {

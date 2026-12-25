@@ -8,7 +8,7 @@ import { applyPick, clockView, createClock, pauseClock } from "@/lib/draftClock"
 
 const clock = createClock({ order: [1, 2, 3], picksPerPlayer: 2, now: 0, config: { bankMs: 600_000, overtimeShotMs: 90_000 } });
 const picked = applyPick(clock, { ...clock.turn!, receivedAt: 1000, now: 1000 });
-const pick = { pickIndex: 0, playerId: 1, symbol: "BLUE", name: "Blue Corp", type: "equity", logoUrl: "/logo.png", isMvp: false };
+const pick = { id: 1, pickIndex: 0, playerId: 1, symbol: "BLUE", name: "Blue Corp", type: "equity", logoUrl: "/logo.png", isMvp: false };
 
 it("never shows a reveal on your turn, nor a stale one when that turn is paused, and leaves a typing player's focus alone", { timeout: 20_000 }, async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

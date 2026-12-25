@@ -7,7 +7,7 @@ const stock = (sourceId: string, quoteCurrency = "EUR"): PriceAsset =>
 let inFlight = 0;
 let peak = 0;
 let requested: string[] = [];
-let answer: (ticker: string) => { status?: number; meta?: Record<string, unknown> };
+let answer: (ticker: string) => { status?: number; meta?: Record<string, unknown>; timestamp?: number[]; indicators?: object };
 
 beforeEach(() => {
   inFlight = peak = 0;
@@ -19,8 +19,8 @@ beforeEach(() => {
     peak = Math.max(peak, ++inFlight);
     await new Promise((resolve) => setTimeout(resolve, 1));
     inFlight--;
-    const { status = 200, meta } = answer(ticker);
-    return { ok: status === 200, status, json: async () => ({ chart: { result: [{ meta }] } }) };
+    const { status = 200, ...result } = answer(ticker);
+    return { ok: status === 200, status, json: async () => ({ chart: { result: [result] } }) };
   });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -50,4 +50,28 @@ it("fails only the assets that need a missing exchange rate, and keeps each asse
     "yahoo:TARGET": { error: "yahoo TARGET: quote returned for BUYER", quotedSymbol: "BUYER" },
   });
   expect(requested.filter((ticker) => ticker === "EURUSD=X")).toHaveLength(1);
+});
+
+it("turns a previous close into the race currency at the rate that day started with", async () => {
+  const sec = (iso: string) => Date.parse(iso) / 1000;
+  const NEW_YORK = -5 * 3600;
+  let marketTime: number | undefined = sec("2027-01-11T20:00:00Z");
+  let closes: (number | null)[] = [1.25, 1.6, 2];
+  answer = (ticker) => ticker === "EURUSD=X"
+    // Thursday, Friday, and Monday so far.
+    ? { meta: { regularMarketPrice: 2, gmtoffset: 0 }, timestamp: ["07", "08", "11"].map((day) => sec(`2027-01-${day}T00:00:00Z`)), indicators: { quote: [{ close: closes }] } }
+    : { meta: { regularMarketPrice: 100, chartPreviousClose: 80, gmtoffset: NEW_YORK, ...(marketTime ? { regularMarketTime: marketTime } : {}) } };
+  const point = async () => (await getPrices([stock("US", "USD")], "EUR")).get("yahoo:US");
+  // Monday's session starts at Friday's rate, Friday's at Thursday's.
+  expect(await point()).toMatchObject({ price: 50, previousClose: 50 });
+  marketTime = sec("2027-01-08T20:00:00Z");
+  expect(await point()).toMatchObject({ price: 50, previousClose: 64 });
+  // A missing close falls back to the day before it; no earlier day or no trade time leaves the rate unchanged.
+  closes = [1.25, null, 2];
+  marketTime = sec("2027-01-11T20:00:00Z");
+  expect(await point()).toMatchObject({ previousClose: 64 });
+  marketTime = sec("2027-01-07T20:00:00Z");
+  expect(await point()).toMatchObject({ previousClose: 40 });
+  marketTime = undefined;
+  expect(await point()).toMatchObject({ previousClose: 40 });
 });

@@ -88,6 +88,7 @@ export async function GET(req: NextRequest) {
           ...(current === symbol ? {} : { currentSymbol: current }) };
       }),
     picks: picks.map(({ position, asset }) => ({
+      id: position.id,
       pickIndex: position.pickIndex as number,
       playerId: position.playerId,
       symbol: asset.symbol,

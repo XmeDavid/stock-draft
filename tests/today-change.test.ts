@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { emptyActionLog, type AppliedSplit } from "@/lib/corporateActions";
 import { clearQuoteCaches } from "@/lib/quoteCache";
 import type { PriceResult } from "@/lib/prices";
-import { dayStartPrice, endToday, lastSessionDay, playerToday } from "@/lib/todayChange";
+import { dayStartPrice, endToday, lastSessionDay, playerToday, tradingDay } from "@/lib/todayChange";
 
 const sec = (iso: string) => Date.parse(iso) / 1000;
 const NEW_YORK = -5 * 3600;
@@ -146,6 +146,20 @@ describe("dayStartPrice", () => {
 it("reports the money but no percentage when the day started at nothing", () => {
   expect(playerToday([{ value: 50, dayStartValue: 0 }])).toEqual({ todayChange: 50, todayPct: null });
   expect(playerToday([])).toEqual({ todayChange: null, todayPct: null });
+});
+
+it("counts a holding that has not traded yet on the latest trading day as unchanged", () => {
+  const monday = tradingDay({ type: "equity", marketTime: sec("2026-07-06T09:00:00Z"), gmtOffset: 3600 });
+  const friday = tradingDay({ type: "equity", marketTime: sec("2026-07-03T20:00:00Z"), gmtOffset: NEW_YORK });
+  // Tokyo's Monday is over by the time New York opens on that same Monday.
+  const tokyo = tradingDay({ type: "equity", marketTime: sec("2026-07-06T06:00:00Z"), gmtOffset: 9 * 3600 });
+  const crypto = tradingDay({ type: "crypto", marketTime: sec("2026-07-06T09:00:00Z") });
+  expect([monday, friday, tokyo, crypto]).toEqual(["2026-07-06", "2026-07-03", "2026-07-06", null]);
+  const europe = { value: 1010, dayStartValue: 1000, day: monday }, newYork = { value: 1100, dayStartValue: 1000, day: friday };
+  expect(playerToday([europe, newYork])).toEqual({ todayChange: 10, todayPct: 10 / 2100 * 100 });
+  expect(playerToday([newYork])).toMatchObject({ todayChange: 100 });
+  expect(playerToday([europe, { value: 1020, dayStartValue: 1000, day: tokyo }, { value: 1005, dayStartValue: 1000, day: crypto }])).toMatchObject({ todayChange: 35 });
+  expect(playerToday([europe, { ...newYork, dayStartValue: null }])).toMatchObject({ todayChange: null });
 });
 
 it("does not count crypto as an open market, nor a book of only crypto as a closed one", () => {

@@ -1,5 +1,6 @@
 import { splitsFromChart, tickerKey, type YahooSplit } from "@/lib/corporateActions";
 import { issuerKey } from "@/lib/issuer";
+import { sessionDay, type QuoteSession } from "@/lib/todayChange";
 
 export type PriceAsset = {
   priceSource: string;
@@ -42,6 +43,8 @@ export function sourceKey(a: PriceAsset): string {
 
 type YahooChartResult = {
   meta?: Record<string, unknown>;
+  timestamp?: number[];
+  indicators?: { quote?: { close?: (number | null)[] }[] };
   events?: { splits?: Record<string, unknown> };
 };
 
@@ -81,13 +84,6 @@ async function yahooChartMeta(ticker: string): Promise<Record<string, unknown>> 
 export async function fetchYahooSplitEvents(ticker: string): Promise<YahooSplit[]> {
   const result = await yahooChart(ticker, "interval=1d&range=5y&events=split");
   return splitsFromChart({ chart: { result: [result] } });
-}
-
-async function yahooQuote(ticker: string): Promise<number> {
-  const meta = await yahooChartMeta(ticker);
-  const price = meta.regularMarketPrice;
-  if (typeof price !== "number") throw new Error(`yahoo ${ticker}: no price in response`);
-  return price;
 }
 
 async function yahooPricePoint(ticker: string): Promise<PriceSuccess> {
@@ -228,10 +224,26 @@ export async function searchTickers(query: string): Promise<TickerSearchResult[]
   return groupTickerListings(listings, q);
 }
 
-async function fxRate(from: string, to: string): Promise<number> {
-  if (from === to) return 1;
-  // Yahoo FX ticker "EURUSD=X" = how many USD per 1 EUR.
-  return yahooQuote(`${to}${from}=X`).then((r) => 1 / r);
+/** What one unit of a currency is worth in the race currency: now, and when a trading day began. */
+type Rate = { now: number; before: (session: QuoteSession) => number };
+
+async function fxRate(from: string, to: string): Promise<Rate> {
+  if (from === to) return { now: 1, before: () => 1 };
+  // Yahoo FX ticker "EURUSD=X" = how many USD per 1 EUR. Five days reach back past a weekend and a holiday.
+  const ticker = `${to}${from}=X`;
+  const { meta = {}, timestamp = [], indicators } = await yahooChart(ticker, "interval=1d&range=5d");
+  const price = meta.regularMarketPrice;
+  if (typeof price !== "number") throw new Error(`yahoo ${ticker}: no price in response`);
+  const offset = typeof meta.gmtoffset === "number" ? meta.gmtoffset : 0;
+  const closes = timestamp.map((time, index) => ({ day: sessionDay(time, offset), close: indicators?.quote?.[0]?.close?.[index] }));
+  return {
+    now: 1 / price,
+    // Without an earlier close the rate counts as unchanged.
+    before: ({ marketTime, gmtOffset }) => {
+      const day = marketTime === undefined ? "" : sessionDay(marketTime, gmtOffset);
+      return 1 / (closes.findLast((row) => row.day < day && row.close)?.close ?? price);
+    },
+  };
 }
 
 async function coingeckoQuote(id: string, currency: string): Promise<number> {
@@ -261,8 +273,9 @@ async function getPricePoint(
   const raw = await yahooPricePoint(asset.sourceId);
   const rate = await rateFrom(asset.quoteCurrency);
   return {
-    price: raw.price * rate,
-    ...(raw.previousClose === undefined ? {} : { previousClose: raw.previousClose * rate }),
+    price: raw.price * rate.now,
+    // Each side at its own day's rate: the change is what the holding did in the race currency.
+    ...(raw.previousClose === undefined ? {} : { previousClose: raw.previousClose * rate.before(raw) }),
     ...(raw.quotedSymbol ? { quotedSymbol: raw.quotedSymbol } : {}),
     ...(raw.splits ? { splits: raw.splits } : {}),
     ...(raw.marketTime === undefined ? {} : { marketTime: raw.marketTime }),
@@ -296,7 +309,7 @@ export async function getPrices(
   for (const asset of assets) if (!unique.has(sourceKey(asset))) unique.set(sourceKey(asset), asset);
 
   // One request per currency. Whoever needs a rate first asks for it; the rest wait for the same answer.
-  const rates = new Map<string, Promise<number>>();
+  const rates = new Map<string, Promise<Rate>>();
   const rateFrom = (currency: string) => {
     const known = rates.get(currency);
     if (known) return known;

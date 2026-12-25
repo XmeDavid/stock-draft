@@ -144,17 +144,21 @@ describe("the open week", () => {
   it("follows the live values and leaves the weeks before it alone", () => {
     const now = new Date("2027-01-13T10:00:00Z");
     const points = saved(["2027-01-04", "2027-01-10", "2027-01-12"]);
-    const [first, second] = weeks(withLiveValues(points, live, startedAt, now), now);
+    const [first, second] = weeks(withLiveValues(points, live, startedAt, { savedAt: new Date("2027-01-12T18:01:00Z"), finalHour: 18, now }), now);
     expect(first).toEqual(weeks(points, now)[0]);
     expect(second).toMatchObject({ winnerId: 1, complete: false });
     expect(second.returnA).toBeCloseTo(5);
     expect(second.returnB).toBeCloseTo(-1);
   });
 
-  it("stops at the save of its last day, which is its result", () => {
+  it("stops at the final save of its last day, which is its result", () => {
     const points = saved(["2027-01-04", "2027-01-10"]);
-    expect(withLiveValues(points, live, startedAt, new Date("2027-01-10T23:00:00Z"))).toBe(points);
-    expect(withLiveValues(points, live, startedAt, new Date("2027-01-11T00:00:00Z"))).toHaveLength(points.length + 2);
+    const at = (savedAt: string, now: string) =>
+      withLiveValues(points, live, startedAt, { savedAt: new Date(savedAt), finalHour: 22, now: new Date(now) });
+    // Saved at 18:00 and 22:00: only the second one ends the week.
+    expect(at("2027-01-10T18:01:00Z", "2027-01-10T21:00:00Z")).toHaveLength(points.length + 2);
+    expect(at("2027-01-10T22:01:00Z", "2027-01-10T23:00:00Z")).toBe(points);
+    expect(at("2027-01-10T22:01:00Z", "2027-01-11T00:00:00Z")).toHaveLength(points.length + 2);
   });
 });
 

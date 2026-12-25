@@ -48,11 +48,11 @@ const post = (body: unknown) => POST(new Request("http://localhost/api/admin/dra
 
 it("deletes exactly that long position and puts its player back on a paused clock", async () => {
   const { race, deletes } = openDraft();
-  const response = await post({ pickIndex: 1 });
+  const response = await post({ pickIndex: 1, pickId: 12 });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ pickIndex: 1, playerId: 2 });
-  expect(deletes).toEqual([{ sql: '("positions"."pick_index" = $1 and "positions"."side" = $2 and "positions"."player_id" = $3)',
-    params: [1, "long", 2] }]);
+  expect(deletes).toEqual([{ sql: '("positions"."id" = $1 and "positions"."pick_index" = $2 and "positions"."side" = $3 and "positions"."player_id" = $4)',
+    params: [12, 1, "long", 2] }]);
   expect(race).toMatchObject({ status: "drafting", currentPickIndex: 1 });
   expect(race.draftClock).toMatchObject({ pausedAt: 300, slot: 1, bankMs: { 1: 960, 2: 1000 }, picksMade: { 1: 1, 2: 0 },
     turn: { playerId: 2, seq: twoPicks.seq + 1, issuedAt: 240 } });
@@ -60,14 +60,14 @@ it("deletes exactly that long position and puts its player back on a paused cloc
 
 it("reopens a drafted race, paused", async () => {
   const { race } = openDraft({ status: "drafted", draftClock: [40, 100].reduce(pickAt, start(1)) });
-  await undoLastPick(1);
+  await undoLastPick(1, 12);
   expect(race).toMatchObject({ status: "drafting", currentPickIndex: 1 });
   expect(race.draftClock).toMatchObject({ phase: "main", pausedAt: 300, turn: { playerId: 2 } });
 });
 
 it("undoes a pick once when two admins press the button together", async () => {
   const { race, deletes } = openDraft();
-  const results = await Promise.all([post({ pickIndex: 1 }), post({ pickIndex: 1 })]);
+  const results = await Promise.all([post({ pickIndex: 1, pickId: 12 }), post({ pickIndex: 1, pickId: 12 })]);
   expect(results.map(({ status }) => status)).toEqual([200, 409]);
   expect(deletes).toHaveLength(1);
   expect(race.currentPickIndex).toBe(1);
@@ -85,16 +85,16 @@ it.each([
   ["the draft has not started", { status: "registration" }, {}, /cannot be undone now/],
   ["the pick predates the undo record", { draftClock: { ...pausedClock, history: undefined } }, {}, /kept no record/],
   ["a drafted race never had a clock", { status: "drafted", draftClock: null }, {}, /kept no record/],
-  ["the board does not hold that pick", {}, { matches: 0 }, /disagree/],
+  ["another pick has taken its place", {}, { matches: 0 }, /no longer the last pick/],
 ])("refuses with 409 and leaves the race alone when %s", async (_reason, patch, book, message) => {
   const { updates } = openDraft(patch, book);
-  const response = await post({ pickIndex: 1 });
+  const response = await post({ pickIndex: 1, pickId: 12 });
   expect(response.status).toBe(409);
   expect((await response.json()).error).toMatch(message);
   expect(updates).toEqual([]);
 });
 
-it.each([null, {}, { pickIndex: "1" }, { pickIndex: -1 }, { pickIndex: 1.5 }])("rejects %j without touching the race", async body => {
+it.each([null, {}, { pickIndex: "1", pickId: 12 }, { pickIndex: -1, pickId: 12 }, { pickIndex: 1.5, pickId: 12 }, { pickIndex: 1 }, { pickIndex: 1, pickId: "12" }])("rejects %j without touching the race", async body => {
   const { updates, deletes } = openDraft();
   expect((await post(body)).status).toBe(400);
   expect([...updates, ...deletes]).toEqual([]);

@@ -4,7 +4,7 @@ import { emptyActionLog } from "@/lib/corporateActions";
 import { clearQuoteCaches } from "@/lib/quoteCache";
 
 // One shared book. `getPrices` can simulate another request splitting ACME 2-for-1 while its quotes are in flight.
-const state = vi.hoisted(() => ({ quantity: 10, revision: 0, price: 100, splitDuringFetch: false, fetches: 0,
+const state = vi.hoisted(() => ({ quantity: 10, revision: 0, price: 100, splitDuringFetch: false, splitDuringFetchNumber: 0, fetches: 0,
   startedAt: "2026-07-01T09:00:00Z", currency: "USD", status: "running",
   hold: null as Promise<void> | null, error: "", splits: false, reconcileFails: false }));
 
@@ -40,7 +40,7 @@ vi.mock("@/lib/prices", async (importOriginal) => ({
     const quote = state.error ? { error: state.error }
       : { price: state.price, ...(state.splits ? { splits: [{ id: "s", date: 1, numerator: 2, denominator: 1 }] } : {}) };
     await state.hold;
-    if (state.splitDuringFetch) {
+    if (state.splitDuringFetch || state.fetches === state.splitDuringFetchNumber) {
       state.splitDuringFetch = false;
       state.quantity = 20;
       state.price = 50;
@@ -86,7 +86,7 @@ beforeEach(() => {
   clearQuoteCaches();
   // A new race each time: the pause after a failed refresh belongs to one race.
   raceDay += 1;
-  Object.assign(state, { quantity: 10, revision: 0, price: 100, splitDuringFetch: false, fetches: 0,
+  Object.assign(state, { quantity: 10, revision: 0, price: 100, splitDuringFetch: false, splitDuringFetchNumber: 0, fetches: 0,
     startedAt: new Date(Date.UTC(2026, 6, raceDay, 9)).toISOString(), currency: "USD", status: "running",
     hold: null, error: "", splits: false, reconcileFails: false });
 });
@@ -101,6 +101,13 @@ describe("standings quote cache across a concurrent split", () => {
     expect((await acme()).currentPrice).toBe(75);
     expect((await acme()).currentPrice).toBe(75);
     expect(state.fetches).toBe(2);
+  });
+  it("starts over when the split commits while its own reconcile keeps failing", async () => {
+    // Neither the first try nor the second can write the split; another request writes it during the second.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    Object.assign(state, { reconcileFails: true, splitDuringFetchNumber: 2 });
+    expect(await acme()).toMatchObject({ quantity: 20, currentPrice: 50, value: 1000 });
+    expect(state.fetches).toBe(3);
   });
   it("never values or caches pre-split quotes against the post-split share count", async () => {
     state.splitDuringFetch = true;

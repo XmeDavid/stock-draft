@@ -85,12 +85,13 @@ export function matchupWeek(startedAt: Date, through: Date): number {
 }
 
 /**
- * Adds the live values, so the open week moves with the rest of the page. Once the last day of that
- * week is saved, that save is its result, and later moves belong to the next week.
+ * Adds the live values, so the open week moves with the rest of the page. Its result is the final save
+ * of its last day, taken from `finalHour` UTC on; later moves belong to the next week.
  */
-export function withLiveValues(points: SnapshotPoint[], live: { playerId: number; value: number }[], startedAt: Date, now = new Date()): SnapshotPoint[] {
+export function withLiveValues(points: SnapshotPoint[], live: { playerId: number; value: number }[], startedAt: Date,
+  { savedAt, finalHour, now = new Date() }: { savedAt?: Date; finalHour: number; now?: Date }): SnapshotPoint[] {
   const lastDay = Date.parse(startedAt.toISOString().slice(0, 10)) + (matchupWeek(startedAt, now) * 7 - 1) * 86_400_000;
-  if (points.some((point) => point.date.getTime() >= lastDay)) return points;
+  if (savedAt && savedAt.getTime() >= lastDay + finalHour * 3_600_000) return points;
   return [...points, ...live.map(({ playerId, value }) => ({ playerId, date: now, totalValue: value }))];
 }
 

@@ -53,17 +53,37 @@ describe.skipIf(!process.env.TEST_POSTGRES_SOCKET)("undoing a pick on PostgreSQL
     return makePick({ actorPlayerId: turn!.playerId, turnSeq: turn!.seq, symbol, receivedAt: Date.now() }, { resolve });
   }
 
+  async function idOf(pickIndex: number) {
+    const [row] = await sql<{ id: number }[]>`SELECT id FROM positions WHERE pick_index = ${pickIndex}`;
+    return row?.id ?? 0;
+  }
+  const undoPick = async (pickIndex: number) => undoLastPick(pickIndex, await idOf(pickIndex));
+
+  it("never takes back the pick that replaced the one a late request was about", async () => {
+    await pick("RED");
+    const late = await idOf(0);
+    await setDraftPaused(true);
+    await undoLastPick(0, late);
+    await setDraftPaused(false);
+    await pick("RED");
+    await setDraftPaused(true);
+    const before = await read();
+    await expect(undoLastPick(0, late)).rejects.toMatchObject({ status: 409 });
+    expect(await read()).toEqual(before);
+    expect(before.picks).toEqual([["RED", 0]]);
+  });
+
   it("walks a finished draft back to its first pick and plays it again, reusing the freed assets", async () => {
     for (const symbol of ["RED", "BLUE", "GREEN", "GOLD"]) await pick(symbol);
     expect((await read()).race.status).toBe("drafted");
     for (const pickIndex of [3, 2, 1, 0]) {
-      await undoLastPick(pickIndex);
+      await undoPick(pickIndex);
       const { race, clock, picks } = await read();
       expect(race).toMatchObject({ status: "drafting", currentPickIndex: pickIndex });
       expect(picks.map(([, index]) => index)).toEqual([0, 1, 2, 3].slice(0, pickIndex));
       expect(clock.pausedAt).not.toBeNull();
     }
-    await expect(undoLastPick(0)).rejects.toMatchObject({ status: 409 });
+    await expect(undoPick(0)).rejects.toMatchObject({ status: 409 });
     await setDraftPaused(false);
     for (const symbol of ["GOLD", "GREEN", "BLUE", "RED"]) await pick(symbol);
     const { race, clock, picks } = await read();
@@ -76,7 +96,8 @@ describe.skipIf(!process.env.TEST_POSTGRES_SOCKET)("undoing a pick on PostgreSQL
     await pick("RED");
     await pick("BLUE");
     await setDraftPaused(true);
-    const results = await Promise.allSettled([undoLastPick(1), undoLastPick(1)]);
+    const id = await idOf(1);
+    const results = await Promise.allSettled([undoLastPick(1, id), undoLastPick(1, id)]);
     expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(results.find(({ status }) => status === "rejected")).toMatchObject({ reason: { status: 409 } });
     expect((await read()).picks).toEqual([["RED", 0]]);
@@ -89,9 +110,10 @@ describe.skipIf(!process.env.TEST_POSTGRES_SOCKET)("undoing a pick on PostgreSQL
     const racing = pick("BLUE", async raw => { checking.resolve(); await answer.promise; return quote(raw); });
     await checking.promise;
     await setDraftPaused(true);
-    await expect(undoLastPick(0)).rejects.toMatchObject({ code: "pick_pending" });
+    const id = await idOf(0);
+    await expect(undoLastPick(0, id)).rejects.toMatchObject({ code: "pick_pending" });
     answer.resolve();
-    const [picked, undone] = await Promise.allSettled([racing, undoLastPick(0)]);
+    const [picked, undone] = await Promise.allSettled([racing, undoLastPick(0, id)]);
     expect(picked).toMatchObject({ status: "fulfilled", value: { pickIndex: 1 } });
     expect(undone.status).toBe("rejected");
     const { race, picks } = await read();
@@ -107,7 +129,7 @@ describe.skipIf(!process.env.TEST_POSTGRES_SOCKET)("undoing a pick on PostgreSQL
     await checking.promise;
     await setDraftPaused(true);
     await sql`UPDATE races SET draft_clock = jsonb_set(draft_clock, '{pending,expiresAt}', '1')`;
-    await undoLastPick(0);
+    await undoPick(0);
     const before = await read();
     answer.resolve();
     await expect(late).rejects.toMatchObject({ code: "stale_turn" });
@@ -118,10 +140,10 @@ describe.skipIf(!process.env.TEST_POSTGRES_SOCKET)("undoing a pick on PostgreSQL
   it("closes once an MVP or a short is locked, and leaves both alone", async () => {
     for (const symbol of ["RED", "BLUE", "GREEN", "GOLD"]) await pick(symbol);
     await chooseShort({ playerId: 1, symbol: "BLUE" });
-    await expect(undoLastPick(3)).rejects.toMatchObject({ status: 409 });
+    await expect(undoPick(3)).rejects.toMatchObject({ status: 409 });
     await sql`DELETE FROM positions WHERE side = 'short'`;
     await chooseMvp({ playerId: 2, symbol: "BLUE" });
-    await expect(undoLastPick(3)).rejects.toMatchObject({ status: 409 });
+    await expect(undoPick(3)).rejects.toMatchObject({ status: 409 });
     expect((await read()).picks).toHaveLength(4);
   });
 
@@ -131,7 +153,7 @@ describe.skipIf(!process.env.TEST_POSTGRES_SOCKET)("undoing a pick on PostgreSQL
     const poll = async () => (await GET(new NextRequest("http://localhost/api/draft"))).json();
     const before = await poll();
     await setDraftPaused(true);
-    await undoLastPick(1);
+    await undoPick(1);
     const after = await poll();
     expect(after.snapshotAt).toBeGreaterThan(before.snapshotAt);
     expect(after.clock.turnSeq).toBeGreaterThan(before.clock.turnSeq);

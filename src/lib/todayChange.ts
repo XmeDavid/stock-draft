@@ -14,6 +14,11 @@ export function sessionDay(unixSec: number, gmtOffset = 0): string {
   return new Date((unixSec + gmtOffset) * 1000).toISOString().slice(0, 10);
 }
 
+/** The exchange day of a holding's price, or null when it has none: cash, crypto, or a feed that does not say. */
+export function tradingDay({ type, marketTime, gmtOffset }: { type: string } & QuoteSession): string | null {
+  return type === "cash" || type === "crypto" || marketTime === undefined ? null : sessionDay(marketTime, gmtOffset);
+}
+
 const SPLIT_WINDOW_SEC = 36 * 60 * 60;
 /** Below this, a feed that forgot to restate the close looks the same as an ordinary move. */
 const CLEAR_SPLIT = 1.5;
@@ -57,17 +62,22 @@ export function dayStartPrice({ quote, session, startPrice, startedAt, splits = 
 /**
  * One player's change. A single holding with an unknown day makes the whole number unknown:
  * a sum over the rest would look complete and be wrong.
+ *
+ * The number is about the latest trading day among the holdings. On a Monday morning in Europe
+ * a New York price is still Friday's, so that holding counts as unchanged until it trades.
  */
-export function playerToday(holdings: { value: number; dayStartValue: number | null }[]): {
+export function playerToday(holdings: { value: number; dayStartValue: number | null; day?: string | null }[]): {
   todayChange: number | null;
   todayPct: number | null;
 } {
   let change = 0;
   let base = 0;
-  for (const { value, dayStartValue } of holdings) {
+  const latest = holdings.reduce<string>((max, { day }) => day && day > max ? day : max, "");
+  for (const { value, dayStartValue, day } of holdings) {
     if (dayStartValue === null) return { todayChange: null, todayPct: null };
-    change += value - dayStartValue;
-    base += dayStartValue;
+    const from = day && day < latest ? value : dayStartValue;
+    change += value - from;
+    base += from;
   }
   if (holdings.length === 0) return { todayChange: null, todayPct: null };
   return { todayChange: change, todayPct: base > 0 ? change / base * 100 : null };
@@ -90,7 +100,7 @@ export function endedSession({ marketTime, gmtOffset }: QuoteSession, quotedAt: 
  */
 export function lastSessionDay(holdings: ({ type: string } & QuoteSession)[], now: Date, quotedAt = now): string | null {
   const market = holdings.filter(({ type }) => type !== "cash");
-  const exchange = market.filter(({ type, marketTime }) => type !== "crypto" && marketTime !== undefined);
+  const exchange = market.filter((holding) => tradingDay(holding) !== null);
   let latest: string | null = null;
   for (const holding of exchange.length > 0 ? exchange : market) {
     const day = endedSession(holding, quotedAt, now);

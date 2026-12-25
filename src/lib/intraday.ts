@@ -110,6 +110,7 @@ export type IntradayResult = {
 };
 
 const CACHE_TTL_MS = 5 * 60_000;
+const MAX_ATTEMPTS = 3;
 
 export async function getIntradayHistory(range: IntradayRange): Promise<IntradayResult> {
   const race = await getRace();
@@ -119,13 +120,19 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
     throw err;
   }
   // Versioned by the corporate-action revision so a split or deal never meets a cached chart.
-  const log = await readActionLogOrReport("intraday");
-  const revision = log?.revision ?? -1;
+  let log = await readActionLogOrReport("intraday");
   const cacheKey = `intraday:${race.startedAt?.getTime()}:${range}`;
-  const hit = readQuoteCache<IntradayResult>(cacheKey, revision, CACHE_TTL_MS);
-  if (hit) return hit.value;
-  // Keyed by revision too, so nobody joins a chart that was started before a split.
-  return shareFlight(`${cacheKey}:${revision}`, () => buildIntraday(race, range, log, cacheKey));
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const revision = log?.revision ?? -1;
+    const hit = readQuoteCache<IntradayResult>(cacheKey, revision, CACHE_TTL_MS);
+    if (hit) return hit.value;
+    // Keyed by revision too, so nobody joins a chart that was started before a split.
+    const result = await shareFlight(`${cacheKey}:${revision}`, () => buildIntraday(race, range, log, cacheKey));
+    log = await readActionLogOrReport("intraday");
+    if ((log?.revision ?? -1) === revision) return result;
+    // An action committed meanwhile: old prices may have met new share counts, so start over.
+  }
+  throw new Error("Corporate actions kept changing while the chart was loaded");
 }
 
 async function buildIntraday(

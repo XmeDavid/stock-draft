@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import AdminPlayers from "@/components/AdminPlayers";
 import CorporateActionsPanel from "@/components/CorporateActionsPanel";
-import DraftBoard, { useDraftFeed, type DraftState } from "@/components/DraftBoard";
+import DraftBoard, { useDraftFeed, type DraftPick, type DraftState } from "@/components/DraftBoard";
 import UndoPick from "@/components/UndoPick";
 import { formatEuropeanDateTime } from "@/lib/dateFormat";
 import { RESET_CONFIRMATION } from "@/lib/resetConfirmation";
@@ -140,8 +140,8 @@ export default function AdminConsole() {
     await load().catch(() => {});
   }, [post, load]);
 
-  const undoPick = (pickIndex: number, label: string) => run(async () => {
-    await post("/api/admin/draft/undo", { pickIndex });
+  const undoPick = (pick: DraftPick, label: string) => run(async () => {
+    await post("/api/admin/draft/undo", { pickIndex: pick.pickIndex, pickId: pick.id });
     return `Undid ${label}. The draft is paused.`;
   });
 

@@ -11,6 +11,8 @@ import type { IssuerAsset } from "@/lib/issuer";
 
 export type DraftPlayer = { id: number; name: string; username: string; strategy: string; color: string };
 export type DraftPick = {
+  /** The pick itself: undoing it and picking again gives the same `pickIndex` another id. */
+  id: number;
   pickIndex: number;
   playerId: number;
   symbol: string;

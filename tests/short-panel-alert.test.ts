@@ -13,7 +13,7 @@ it.each(["player lock", "admin lock", "phase change"])("removes a rejected short
   const draft: DraftState = {
     snapshotAt: 0, raceName: "Test", status: "drafted", yourPlayerId: 1, yourTurn: false,
     roster: [1, 2].map((id) => ({ id, name: `Player ${id}`, username: `P${id}`, strategy: "", color: "" })),
-    picks: [{ playerId: 2, pickIndex: 1, symbol: "RIVAL", name: "Rival", type: "equity", isMvp: false, logoUrl: "" }],
+    picks: [{ id: 2, playerId: 2, pickIndex: 1, symbol: "RIVAL", name: "Rival", type: "equity", isMvp: false, logoUrl: "" }],
     order: [], clock: null, currentPickIndex: 2, currentPlayerId: null, picksPerPlayer: 1, perPickAmount: 1000, currency: "USD",
     mvpLockedCount: 0, mvpPlayerIds: [], mvpRevealed: false, yourMvpSymbol: null,
     shortLockedCount: 0, shortPlayerIds: [], yourShortSymbol: null, shorts: [],

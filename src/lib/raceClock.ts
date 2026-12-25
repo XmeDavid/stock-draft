@@ -24,6 +24,9 @@ export function parseSnapshotHours(raw: string | undefined): number[] {
   return hours.length > 0 ? hours : [18];
 }
 
+/** The hours this deployment saves at. */
+export const snapshotHours = () => parseSnapshotHours(process.env.SNAPSHOT_HOURS ?? process.env.SNAPSHOT_HOUR);
+
 /** The most recent snapshot deadline at or before `now` (yesterday's last hour if none has passed today). */
 export function latestSnapshotCutoff(now: Date, hours: number[]): Date {
   const at = (dayOffset: number, hour: number) => {
@@ -75,8 +78,7 @@ export async function advanceRaceClock(now = new Date()) {
     return;
   }
 
-  const hours = parseSnapshotHours(process.env.SNAPSHOT_HOURS ?? process.env.SNAPSHOT_HOUR);
-  const cutoff = latestSnapshotCutoff(now, hours);
+  const cutoff = latestSnapshotCutoff(now, snapshotHours());
   const [latest] = await getDb()
     .select({ capturedAt: snapshots.capturedAt })
     .from(snapshots)

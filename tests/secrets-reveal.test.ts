@@ -21,7 +21,7 @@ function draftOf(shorts: Record<number, string>, over: Partial<DraftState> = {})
     yourMvpSymbol: null, shortLockedCount: ids.length, shortPlayerIds: [], yourShortSymbol: null,
     roster: ids.map((id) => ({ id, name: `Player ${id}`, username: `p${id}`, strategy: "", color: "#6366f1" })),
     picks: ids.flatMap((id, seat) => ["A", "B"].map((half, round) => ({
-      pickIndex: round * ids.length + seat, playerId: id, symbol: `P${id}${half}`, name: `Company ${id}${half}`, type: "equity",
+      id: round * ids.length + seat + 1, pickIndex: round * ids.length + seat, playerId: id, symbol: `P${id}${half}`, name: `Company ${id}${half}`, type: "equity",
       logoUrl: "/x.png", isMvp: revealed && half === "A",
     }))),
     shorts: revealed ? ids.map((id) => ({ playerId: id, targetPlayerId: Number(shorts[id].match(/\d+/)![0]), symbol: shorts[id] })) : [],

@@ -46,7 +46,7 @@ describe("who picks next", () => {
 
 describe("companies that are already drafted", () => {
   const pick = (symbol: string, name: string, type = "equity"): DraftPick =>
-    ({ pickIndex: 0, playerId: 1, symbol, name, type, logoUrl: "", isMvp: false });
+    ({ id: 1, pickIndex: 0, playerId: 1, symbol, name, type, logoUrl: "", isMvp: false });
   const picks = [pick("GOOGL", "Alphabet Inc."), pick("SPY", "SPDR S&P 500", "etf")];
 
   it("matches another share class, a renamed listing with the same symbol, and any listing of the group", () => {

@@ -168,6 +168,15 @@ describe("draft time bank", () => {
     expect(clockView(next, 6100)).toMatchObject({ pending: false, turnIssuedAt: 6100 });
   });
 
+  it("charges a pick being checked only the time until it arrived", () => {
+    const seat = (clock: DraftClock, now: number) => clockView(clock, now).players.find(({ playerId }) => playerId === clock.turn!.playerId)!;
+    expect(seat(reserve(start(), 30), 90).bankMs).toBe(70);
+    const overtime = advanceClock(advanceClock(start(2, [41, 12]), 105), 210);
+    expect(seat(reserve(overtime, 218), 235).overtimeMs).toBe(8);
+    // An expired hold no longer stops the time.
+    expect(seat(reserve(overtime, 218, 218, 5), 224).overtimeMs).toBe(14);
+  });
+
   it("rejects double reservation and releases only the named turn", () => {
     const clock = reserve(start(), 90);
     rejects(() => reserve(clock, 91), "pick_pending");

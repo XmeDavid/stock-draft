@@ -158,7 +158,7 @@ async function fetchQuotes(race: Race): Promise<Batch> {
       failedAt.delete(key);
       return { ...quotes, revision };
     }
-    if (!reconciled && attempt > 1) {
+    if (!reconciled && attempt > 1 && revision === expected) {
       // Never saved, so the next refresh retries the reconcile.
       failedAt.set(key, Date.now());
       const saved = readSaved(key, revision);

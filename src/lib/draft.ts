@@ -223,14 +223,18 @@ export async function setDraftPaused(paused: boolean) {
   });
 }
 
-/** Takes back pick `pickIndex` while it is still the last one, and leaves the draft paused at the moment it was made. */
-export async function undoLastPick(pickIndex: number): Promise<{ pickIndex: number; playerId: number }> {
+/**
+ * Takes back pick `pickIndex` while it is still the last one, and leaves the draft paused at the moment it was made.
+ * `pickId` is the pick's own row, so a late or repeated request never takes back the pick that replaced it.
+ */
+export async function undoLastPick(pickIndex: number, pickId: number): Promise<{ pickIndex: number; playerId: number }> {
   return getDb().transaction(async tx => {
     const race = await lockRace(tx);
     if (race.status !== "drafting" && race.status !== "drafted") {
       throw httpError(`Picks cannot be undone now (status: ${race.status})`, 409);
     }
-    if (race.currentPickIndex !== pickIndex + 1) throw httpError("That is no longer the last pick. Check the board and try again.", 409);
+    const replaced = () => httpError("That is no longer the last pick. Check the board and try again.", 409);
+    if (race.currentPickIndex !== pickIndex + 1) throw replaced();
     const [locked] = await tx.select({ id: positions.id }).from(positions)
       .where(or(eq(positions.isMvp, true), eq(positions.side, "short"))).limit(1);
     if (locked) throw httpError("Picks are final once anyone has locked an MVP or a short", 409);
@@ -241,9 +245,9 @@ export async function undoLastPick(pickIndex: number): Promise<{ pickIndex: numb
     const draftClock = undoPick(clock, now);
     const { playerId } = draftClock.turn!;
     const removed = await tx.delete(positions)
-      .where(and(eq(positions.pickIndex, pickIndex), eq(positions.side, "long"), eq(positions.playerId, playerId)))
+      .where(and(eq(positions.id, pickId), eq(positions.pickIndex, pickIndex), eq(positions.side, "long"), eq(positions.playerId, playerId)))
       .returning({ id: positions.id });
-    if (removed.length !== 1) throw httpError("The board and the draft clock disagree about the last pick. Nothing was changed.", 409);
+    if (removed.length !== 1) throw replaced();
     await tx.update(races).set({ status: "drafting", currentPickIndex: pickIndex, draftClock }).where(eq(races.id, 1));
     return { pickIndex, playerId };
   });

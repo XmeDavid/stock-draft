@@ -26,8 +26,8 @@ const CLEAR_SPLIT = 1.5;
 /**
  * The prices a holding's day runs between, in today's share units. The start is undefined when unknown.
  *
- * - A session from before the race moved nothing in it: a Monday morning start still has the
- *   last session's quotes. Both ends are then the price of now.
+ * - A price last traded before the race began has not moved in it: a start on a Monday morning
+ *   or after the close still has the last session's quotes. Both ends are then the price of now.
  * - The race's first session starts at the start price. The previous close is then from
  *   before the race, and that stays true over a weekend, so the test is the day of the
  *   quoted session at its exchange, not the day on the wall clock.
@@ -49,11 +49,11 @@ export function dayPrices({ quote, session, startPrice, startedAt, splits = [], 
   if (quote.priceBasis === "cash") return { start: quote.price, end: quote.price };
   if (quote.pricingStatus !== "live") return { start: undefined, end: quote.price };
   const marketTime = session.marketTime ?? now.getTime() / 1000;
-  const day = sessionDay(marketTime, session.gmtOffset);
-  const firstDay = startedAt ? sessionDay(startedAt.getTime() / 1000, session.gmtOffset) : "";
-  if (day < firstDay) return { start: quote.price, end: quote.price };
+  const started = startedAt ? startedAt.getTime() / 1000 : -Infinity;
+  if (marketTime < started) return { start: quote.price, end: quote.price };
   const end = session.sessionClose ?? quote.price;
-  if (day === firstDay) return { start: startPrice > 0 ? startPrice : undefined, end };
+  const day = (unixSec: number) => sessionDay(unixSec, session.gmtOffset);
+  if (startedAt && day(started) === day(marketTime)) return { start: startPrice > 0 ? startPrice : undefined, end };
 
   const close = quote.previousClose;
   if (close === undefined || !Number.isFinite(close) || close <= 0) return { start: undefined, end };

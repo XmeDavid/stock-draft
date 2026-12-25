@@ -147,6 +147,12 @@ describe("dayPrices", () => {
     expect(dayStartPrice({ ...monday, now: new Date("2026-07-06T14:00:00Z") })).toBe(104);
   });
 
+  it("has no change yet when the race began after that day's close", () => {
+    const evening = { ...base, startedAt: new Date("2026-07-03T21:00:00Z"), session: { ...base.session, sessionClose: 106 } };
+    expect(dayPrices({ ...evening, now: new Date("2026-07-04T08:00:00Z") })).toEqual({ start: 104, end: 104 });
+    expect(dayPrices({ ...evening, startedAt: base.startedAt, now: new Date("2026-07-04T08:00:00Z") })).toEqual({ start: 100, end: 106 });
+  });
+
   it("uses the exchange's calendar, not UTC's", () => {
     // 00:30 UTC on the 4th is still the evening of the 3rd in New York.
     const late = { ...base, session: { marketTime: sec("2026-07-04T00:30:00Z"), gmtOffset: NEW_YORK } };

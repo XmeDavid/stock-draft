@@ -9,6 +9,7 @@ export const release = (at: number, stale?: true): Action => ({ type: "release",
 export const poll = (at: number): Action => ({ type: "advance", at });
 export const pause = (at: number): Action => ({ type: "pause", at });
 export const resume = (at: number): Action => ({ type: "resume", at });
+export const undo = (at: number): Action => ({ type: "undo", at });
 
 export function draft(order: number[], picksPerPlayer: number, bankMs: number | null,
   overtimeShotMs: number, graceMs = 1000, now = 0): Draft {
@@ -174,5 +175,48 @@ export const scenarios: Scenario[] = [
     actions: [pause(8), pick(12, 9, { receivedAt: 8 }), pick(7, 10, { receivedAt: 9 }), resume(20), pick(7, 21),
       pick(12, 22)],
     rejected: [[1, "not_your_turn"], [2, "paused"]], picks: [[7, 21], [12, 22]], banks: [0, 4], overtime: [1, 0], drops: [1, null],
+  },
+  {
+    name: "undoes a wrong pick: its player resumes with the used time spent, and late picks for either old turn are stale",
+    draft: draft([31, 7], 1, 10, 8, 2),
+    actions: [pick(31, 4), pick(7, 6, { stale: true }), undo(6), pause(7), undo(9), pick(31, 9),
+      resume(20), pick(31, 21, { stale: true }), pick(31, 23), pick(7, 25)],
+    rejected: [[1, "stale_turn"], [2, "not_paused"], [5, "paused"], [7, "stale_turn"]],
+    picks: [[31, 23], [7, 25]], banks: [3, 8], overtime: [0, 0], drops: [null, null],
+  },
+  {
+    name: "undoes the timeout and drop that followed a pick, giving the dropped player their bank back",
+    draft: draft([31, 7, 22], 1, 10, 8, 2),
+    actions: [pick(31, 3), poll(15), pause(16), undo(17), resume(20), pick(31, 21), pick(7, 24), pick(22, 25)],
+    picks: [[31, 21], [7, 24], [22, 25]], banks: [6, 7, 9], overtime: [0, 0, 0], drops: [null, null, null],
+  },
+  {
+    name: "undoes back from overtime into the main phase, across the last on-time pick",
+    draft: draft([31, 7], 1, 10, 8, 2),
+    actions: [poll(12), pick(7, 15), pick(31, 20), undo(22), undo(23), undo(24), resume(30), pick(7, 31), pick(31, 33)],
+    rejected: [[5, "no_history"]],
+    picks: [[7, 31], [31, 33]], banks: [0, 6], overtime: [2, 0], drops: [1, null],
+  },
+  {
+    name: "undoes an overtime pick and the shot-clock timeout after it, keeping the earlier drops",
+    draft: draft([31, 7], 1, 5, 8, 0),
+    actions: [poll(5), poll(10), pick(7, 13), poll(21), pause(22), undo(23), resume(30), pick(7, 31), pick(31, 33)],
+    picks: [[7, 31], [31, 33]], banks: [0, 0], overtime: [2, 4], drops: [1, 2],
+  },
+  {
+    name: "refuses to undo while a reservation is held, then undoes once it expires",
+    draft: draft([31, 7], 1, 10, 8, 2),
+    actions: [pick(31, 1), reserve(7, 2, 20), pause(3), undo(21), undo(22), pick(7, 23, { receivedAt: 2, stale: true }),
+      resume(30), pick(31, 30), pick(7, 31)],
+    rejected: [[3, "pick_pending"], [5, "stale_turn"]],
+    picks: [[31, 30], [7, 31]], banks: [9, 9], overtime: [0, 0], drops: [null, null],
+  },
+  {
+    name: "undoes an untimed draft from its last pick to its first",
+    draft: draft([37, 4], 1, null, 1, 1, 100),
+    actions: [undo(100), pause(100), undo(100), resume(100), pick(37, 5000), pick(4, 9000), undo(9100), undo(9200), undo(9300),
+      resume(9400), pick(37, 9500), pick(4, 9600)],
+    rejected: [[0, "not_paused"], [2, "no_history"], [8, "no_history"]],
+    picks: [[37, 9500], [4, 9600]], banks: [null, null], overtime: [0, 0], drops: [null, null],
   },
 ];

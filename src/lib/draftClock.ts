@@ -21,9 +21,18 @@ export type DraftClock = {
   pending: { seq: number; playerId: number; receivedAt: number; expiresAt: number } | null;
   seq: number;
   pausedAt: number | null;
+  /** One entry per pick, newest last, for undo. Absent on clocks stored before undo existed. */
+  history?: PickMoment[];
 };
 
-export type ClockErrorCode = "not_your_turn" | "stale_turn" | "expired" | "paused" | "done" | "pick_pending";
+/** What the clock looked like when a pick was made. It holds no timestamps: undo reopens the turn at its own `now`. */
+export type PickMoment = Pick<DraftClock, "phase" | "slot" | "bankMs" | "overtimeMs" | "dropNumber"> & {
+  playerId: number;
+  /** Turn time the player had used when the pick arrived. */
+  usedMs: number;
+};
+
+export type ClockErrorCode = "not_your_turn" | "stale_turn" | "expired" | "paused" | "done" | "pick_pending" | "not_paused" | "no_history";
 
 const messages: Record<ClockErrorCode, string> = {
   not_your_turn: "Not your turn",
@@ -32,6 +41,8 @@ const messages: Record<ClockErrorCode, string> = {
   paused: "The draft is paused",
   done: "The draft is complete",
   pick_pending: "A pick is already being checked for this turn",
+  not_paused: "Pause the draft before undoing a pick",
+  no_history: "This pick cannot be undone: the draft kept no record of the turn before it",
 };
 
 export class ClockError extends Error {
@@ -118,10 +129,14 @@ function elapsed(clock: DraftClock, now: number): number {
   return Math.max(0, until - clock.turn.issuedAt - paused);
 }
 
+function holdsTurn(clock: DraftClock, now: number): boolean {
+  return !!clock.pending && clock.pending.seq === clock.turn?.seq && now < clock.pending.expiresAt;
+}
+
 /** Applies every timeout due by `now`, in order. A successor issued at `now` can itself be due (zero bank, zero grace). */
 export function advanceClock(clock: DraftClock, now: number): DraftClock {
   for (;;) {
-    if (clock.pending && clock.pending.seq === clock.turn?.seq && now < clock.pending.expiresAt) return clock;
+    if (holdsTurn(clock, now)) return clock;
     const deadline = turnDeadline(clock);
     if (!clock.turn || deadline === null || now < deadline + clock.config.graceMs) {
       return clock.pending ? releasePick(clock, clock.pending.seq) : clock;
@@ -169,13 +184,33 @@ export function releasePick(clock: DraftClock, seq: number): DraftClock {
 export function applyPick(clock: DraftClock, input: PickReceipt): DraftClock {
   const { playerId } = input;
   const used = eligibleTime(clock, input);
-  const next = { ...clock, picksMade: { ...clock.picksMade, [playerId]: clock.picksMade[playerId] + 1 } };
+  const { phase, slot, bankMs, overtimeMs, dropNumber } = clock;
+  const next = { ...clock, picksMade: { ...clock.picksMade, [playerId]: clock.picksMade[playerId] + 1 },
+    history: [...(clock.history ?? []), { playerId, usedMs: used, phase, slot, bankMs, overtimeMs, dropNumber }] };
   if (clock.phase === "overtime") {
     next.overtimeMs = { ...clock.overtimeMs, [playerId]: clock.overtimeMs[playerId] + used };
   } else if (clock.config.bankMs !== null) {
     next.bankMs = { ...clock.bankMs, [playerId]: Math.max(0, clock.bankMs[playerId] - used) };
   }
   return issueTurn(next, clock.phase === "main" ? clock.slot + 1 : clock.slot, input.now);
+}
+
+/**
+ * Takes back the last pick and every timeout since. Its turn reopens paused, with the time already
+ * used on it still spent, under a `seq` no earlier turn ever had.
+ */
+export function undoPick(clock: DraftClock, now: number): DraftClock {
+  if (clock.turn && clock.pausedAt === null) throw new ClockError("not_paused");
+  if (holdsTurn(clock, now)) throw new ClockError("pick_pending");
+  const history = [...(clock.history ?? [])];
+  const moment = history.pop();
+  if (!moment) throw new ClockError("no_history");
+  const { playerId, usedMs, ...before } = moment;
+  const seq = clock.seq + 1;
+  const startedAt = now - usedMs;
+  return { ...clock, ...before, history, seq, pending: null, pausedAt: now,
+    picksMade: { ...clock.picksMade, [playerId]: clock.picksMade[playerId] - 1 },
+    turn: { playerId, seq, issuedAt: startedAt, startedAt, pauses: [] } };
 }
 
 export function pauseClock(clock: DraftClock, now: number): DraftClock {
@@ -199,7 +234,7 @@ export function clockView(clock: DraftClock, now: number): ClockView {
   if (current !== null && clock.phase === "overtime") usage[current] += Math.min(clock.config.overtimeShotMs, used);
   return {
     phase: clock.phase, paused: clock.pausedAt !== null, serverNow: now,
-    pending: !!clock.pending && clock.pending.seq === clock.turn?.seq && now < clock.pending.expiresAt,
+    pending: holdsTurn(clock, now),
     turnIssuedAt: clock.turn?.issuedAt ?? null,
     turnSeq: clock.turn?.seq ?? null, currentPlayerId: current, turnStartedAt: clock.turn?.startedAt ?? null,
     deadline: turnDeadline(clock), bankMs: clock.config.bankMs, overtimeShotMs: clock.config.overtimeShotMs,

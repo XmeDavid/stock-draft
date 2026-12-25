@@ -21,9 +21,10 @@ export type Action =
   | ({ type: "pick" } & Request)
   | ({ type: "reserve"; holdMs: number } & Request)
   | { type: "release"; at: number; stale?: boolean }
-  | { type: "advance" | "pause" | "resume"; at: number };
+  | { type: "advance" | "pause" | "resume" | "undo"; at: number };
 
-export type Rejection = "done" | "paused" | "stale_turn" | "not_your_turn" | "expired" | "pick_pending";
+export type Rejection = "done" | "paused" | "stale_turn" | "not_your_turn" | "expired" | "pick_pending"
+  | "not_paused" | "no_history";
 
 type Account = {
   playerId: number;
@@ -44,6 +45,8 @@ type Entry = {
   outcome: { type: "timeout" } | { type: "pick"; receivedAt: number };
   endedAt: number;
   chargedMs: number;
+  /** Turn time used, which an untimed turn records without charging it. */
+  usedMs: number;
 };
 
 export function overtimeOrder(accounts: Account[], quota: number): number[] {
@@ -144,7 +147,8 @@ export class DraftTimeline {
     const turn = this.turn!;
     const budget = this.budget(turn);
     const chargedMs = budget === null ? 0 : outcome.type === "timeout" ? budget : this.elapsedAt(turn, outcome.receivedAt);
-    this.ledger.push({ turn, outcome, chargedMs, endedAt });
+    const usedMs = outcome.type === "timeout" ? chargedMs : this.elapsedAt(turn, outcome.receivedAt);
+    this.ledger.push({ turn, outcome, chargedMs, usedMs, endedAt });
     this.accounts = this.balanceSheet();
     this.turn = this.issueTurn(endedAt);
     this.pending = null;
@@ -169,6 +173,19 @@ export class DraftTimeline {
           this.pausedAt = null;
         }
         break;
+      case "undo": {
+        if (this.turn && this.pausedAt === null) return "not_paused";
+        if (this.holdsTurn(action.at)) return "pick_pending";
+        const last = this.ledger.findLastIndex((entry) => entry.outcome.type === "pick");
+        if (last < 0) return "no_history";
+        // Everything from that pick on never happened: balances follow from the shorter ledger.
+        const [{ turn, usedMs }] = this.ledger.splice(last);
+        this.accounts = this.balanceSheet();
+        this.turn = { ...turn, seq: ++this.issued, issuedAt: action.at - usedMs, pauses: [] };
+        this.pausedAt = action.at;
+        this.pending = null;
+        break;
+      }
       case "release":
         if (!action.stale) this.pending = null;
         break;

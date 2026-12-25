@@ -5,6 +5,7 @@ import Link from "next/link";
 import AdminPlayers from "@/components/AdminPlayers";
 import CorporateActionsPanel from "@/components/CorporateActionsPanel";
 import DraftBoard, { useDraftFeed, type DraftState } from "@/components/DraftBoard";
+import UndoPick from "@/components/UndoPick";
 import { formatEuropeanDateTime } from "@/lib/dateFormat";
 import { RESET_CONFIRMATION } from "@/lib/resetConfirmation";
 
@@ -138,6 +139,11 @@ export default function AdminConsole() {
     }
     await load().catch(() => {});
   }, [post, load]);
+
+  const undoPick = (pickIndex: number, label: string) => run(async () => {
+    await post("/api/admin/draft/undo", { pickIndex });
+    return `Undid ${label}. The draft is paused.`;
+  });
 
   const input = "rounded border p-2 text-sm";
   const btn = "rounded bg-gray-800 px-3 py-2 text-sm text-white hover:bg-gray-700 disabled:opacity-50";
@@ -334,6 +340,7 @@ export default function AdminConsole() {
               return action === "pause" ? "Draft paused." : "Draft resumed.";
             })}>{draft.clock?.paused ? "Resume draft" : "Pause draft"}</button>
           </div>
+          <UndoPick draft={draft} busy={busy} onUndo={undoPick} />
           <DraftBoard draft={draft} onPick={onPick} pickError={pickError} adminPick />
         </section>
       )}
@@ -342,6 +349,7 @@ export default function AdminConsole() {
         <>
           <section className="space-y-3">
             <h2 className="text-lg font-semibold">Draft result</h2>
+            <UndoPick draft={draft} busy={busy} onUndo={undoPick} />
             <DraftBoard
               draft={draft}
               onPick={onPick}

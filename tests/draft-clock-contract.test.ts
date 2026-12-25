@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
-import { createClock, advanceClock, applyPick, pauseClock, resumeClock, reservePick, releasePick,
+import { createClock, advanceClock, applyPick, pauseClock, resumeClock, reservePick, releasePick, undoPick,
   turnDeadline, clockView, ClockError } from "@/lib/draftClock";
 import { DraftTimeline, overtimeOrder, type Action, type Draft, type Rejection } from "./helpers/draftClockOracle";
 import { draft, pause, pick, poll, reserve, resume, scenarios } from "./helpers/draftClockScenarios";
@@ -8,9 +8,17 @@ import { draftSeeds, scriptedDraft } from "./helpers/draftClockFuzz";
 
 type Clock = ReturnType<typeof createClock>;
 
+/**
+ * The clock with only its two newest history entries, which are all a transition can add or remove.
+ * Every action is serialized several times; the whole history is checked once, at the end of a replay.
+ */
+function recent(clock: Clock): Clock {
+  return clock.history ? { ...clock, history: clock.history.slice(-2) } : clock;
+}
+
 function checkFrame(clock: Clock, model: DraftTimeline, now: number) {
-  const saved = JSON.stringify(clock);
-  expect(JSON.parse(saved)).toEqual(clock);
+  const saved = JSON.stringify(recent(clock));
+  assert.deepEqual(JSON.parse(saved), recent(clock));
   assert.equal(clock.version, 1);
   assert.deepEqual(clock.order, model.draft.order);
   assert.deepEqual(clock.config, model.draft.config);
@@ -66,13 +74,14 @@ function checkFrame(clock: Clock, model: DraftTimeline, now: number) {
   if (clock.phase !== "overtime" || now === model.turn?.issuedAt) {
     assert.deepEqual(view.overtimeQueue, overtimeOrder(model.accounts, model.draft.picksPerPlayer));
   }
-  assert.equal(JSON.stringify(clock), saved, "reading the deadline or view mutated the persisted clock");
+  assert.equal(JSON.stringify(recent(clock)), saved, "reading the deadline or view mutated the persisted clock");
 }
 
 function replay(input: Draft, actions: Action[], clockInput: Parameters<typeof createClock>[0] = input) {
   const model = new DraftTimeline(input);
   let clock = createClock(structuredClone(clockInput));
   let previousSeq: number | undefined;
+  let highestSeq = clock.seq;
   let lastMainSlot = -1;
   let activeMs = 0;
   let wall = input.now;
@@ -90,7 +99,7 @@ function replay(input: Draft, actions: Action[], clockInput: Parameters<typeof c
     if (action.type === "pause" && model.turn) paused = true;
     if (action.type === "resume") paused = false;
     const expected = model.act(action);
-    const saved = JSON.stringify(clock);
+    const saved = JSON.stringify(recent(clock));
     let next = clock;
     let rejection: Rejection | null = null;
     try {
@@ -109,13 +118,14 @@ function replay(input: Draft, actions: Action[], clockInput: Parameters<typeof c
           case "advance": next = advanceClock(clock, now); break;
           case "pause": next = pauseClock(clock, now); break;
           case "resume": next = resumeClock(clock, now); break;
+          case "undo": next = undoPick(clock, now); break;
         }
       } catch (error) {
         if (!(error instanceof ClockError)) throw error;
         rejection = error.code;
       }
       assert.equal(rejection, expected);
-      assert.equal(JSON.stringify(clock), saved, "transition mutated its input");
+      assert.equal(JSON.stringify(recent(clock)), saved, "transition mutated its input");
       if (rejection !== null) rejected.push([index, rejection]);
       if (action.type === "pick" && rejection === null) {
         assert.equal(next.picksMade[action.playerId], clock.picksMade[action.playerId] + 1);
@@ -129,7 +139,15 @@ function replay(input: Draft, actions: Action[], clockInput: Parameters<typeof c
         }
         picks.push([action.playerId, action.receivedAt ?? now]);
       }
-      for (const id of input.order) assert.ok(next.bankMs[id] <= clock.bankMs[id], `bank increased for ${id}`);
+      if (action.type === "undo" && rejection === null) {
+        paused = true;
+        picks.pop();
+        if (next.phase === "main") lastMainSlot = next.slot - 1;
+      }
+      for (const id of input.order) {
+        const most = action.type === "undo" ? input.config.bankMs ?? 0 : clock.bankMs[id];
+        assert.ok(next.bankMs[id] <= most, `bank increased for ${id}`);
+      }
       const initialBank = input.config.bankMs;
       if (initialBank !== null) {
         const charged = input.order.reduce((sum, id) => sum + initialBank - next.bankMs[id] + next.overtimeMs[id], 0);
@@ -138,16 +156,18 @@ function replay(input: Draft, actions: Action[], clockInput: Parameters<typeof c
       const newTurns = model.issued - issuedBefore;
       if (newTurns === 0) assert.equal(next.seq, clock.seq);
       else {
-        assert.ok(next.seq >= clock.seq + newTurns, "each new turn needs a fresh sequence, even without a pick");
+        assert.ok(next.seq >= highestSeq + newTurns, "each new turn needs a fresh sequence, even without a pick");
         previousSeq = clock.seq;
+        highestSeq = next.seq;
       }
       if (action.type === "advance") {
-        const beforeSecondPoll = JSON.stringify(next);
-        assert.deepEqual(advanceClock(next, now), JSON.parse(beforeSecondPoll), "identical poll must be idempotent");
-        assert.equal(JSON.stringify(next), beforeSecondPoll);
+        const beforeSecondPoll = JSON.stringify(recent(next));
+        assert.deepEqual(recent(advanceClock(next, now)), JSON.parse(beforeSecondPoll), "identical poll must be idempotent");
+        assert.equal(JSON.stringify(recent(next)), beforeSecondPoll);
       }
       checkFrame(next, model, now);
-      clock = JSON.parse(JSON.stringify(next));
+      assert.equal(next.history?.length ?? 0, picks.length);
+      clock = { ...JSON.parse(JSON.stringify(recent(next))), ...(next.history && { history: next.history }) };
     } catch (cause) {
       throw new Error(`Action ${index} ${JSON.stringify(action)}; previous state ${saved}`, { cause });
     }
@@ -157,6 +177,8 @@ function replay(input: Draft, actions: Action[], clockInput: Parameters<typeof c
   assert.equal(picks.length, input.order.length * input.picksPerPlayer);
   for (const id of input.order) assert.equal(clock.picksMade[id], input.picksPerPlayer);
   assert.deepEqual(picks, model.pickLog());
+  assert.deepEqual(clock.history?.map(({ playerId }) => playerId), picks.map(([playerId]) => playerId));
+  assert.deepEqual(JSON.parse(JSON.stringify(clock.history)), clock.history);
   return { clock, picks, rejected };
 }
 
@@ -202,6 +224,11 @@ describe("draft clock public contract", () => {
 
   it.each(draftSeeds)("matches the event ledger for seed %i", (seed) => {
     const { input, clockInput, actions } = scriptedDraft(seed);
+    replay(input, actions, clockInput);
+  });
+
+  it.each(draftSeeds)("matches the event ledger with undos for seed %i", (seed) => {
+    const { input, clockInput, actions } = scriptedDraft(seed, { undos: true });
     replay(input, actions, clockInput);
   });
 });

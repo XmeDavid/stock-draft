@@ -4,13 +4,12 @@ import { useState } from "react";
 import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { formatChartDate } from "@/lib/dateFormat";
 import ChartTooltipCard from "@/components/ChartTooltipCard";
-
-const palette = ["#6366f1", "#f59e0b", "#10b981", "#ec4899", "#06b6d4", "#8b5cf6", "#ef4444", "#84cc16", "#f97316"];
+import { holdingStyles, swatchStyle, type SeriesStyle } from "@/lib/palette";
 
 const fmtPct = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
 const gradientId = (key: string) => `profile-fill-${key.replace(/[^a-zA-Z0-9]/g, "-")}`;
 
-type Series = { key: string; color: string };
+type Series = { key: string } & SeriesStyle;
 
 function PicksTooltip({
   active,
@@ -58,9 +57,10 @@ export default function ProfileChart({
   const [hovered, setHovered] = useState<string | null>(null);
   if (history.length === 0) return <p className="p-4 text-sm text-gray-500">History starts with the first daily snapshot.</p>;
 
+  const styles = holdingStyles(symbols.length, playerColor);
   const series: Series[] = [
     { key: "Total", color: playerColor },
-    ...symbols.map((symbol, index) => ({ key: symbol, color: palette[index % palette.length] })),
+    ...symbols.map((symbol, index) => ({ key: symbol, ...styles[index] })),
   ];
   const activeKey = hovered ?? selected;
   const activeSeries = series.find((s) => s.key === activeKey) ?? null;
@@ -125,6 +125,7 @@ export default function ProfileChart({
                   type="monotone"
                   dataKey={s.key}
                   stroke={s.color}
+                  strokeDasharray={s.dash}
                   strokeWidth={isActive ? 3 : 1.75}
                   strokeOpacity={dimmed ? 0.2 : 1}
                   dot={false}
@@ -173,7 +174,7 @@ export default function ProfileChart({
               }`}
               style={isActive ? { background: `${s.color}33` } : undefined}
             >
-              <span className="h-2 w-2 rounded-full" style={{ background: s.color }} />
+              <span className="h-2 w-2 shrink-0 rounded-full" style={swatchStyle(s)} />
               {s.key}
             </button>
           );

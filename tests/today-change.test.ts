@@ -1,0 +1,157 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { emptyActionLog, type AppliedSplit } from "@/lib/corporateActions";
+import { clearQuoteCaches } from "@/lib/quoteCache";
+import type { PriceResult } from "@/lib/prices";
+import { dayStartPrice, lastSessionDay, playerToday } from "@/lib/todayChange";
+
+const sec = (iso: string) => Date.parse(iso) / 1000;
+const NEW_YORK = -5 * 3600;
+
+const state = vi.hoisted(() => ({
+  status: "running", startedAt: "2026-07-01T09:00:00Z", quotes: {} as Record<string, unknown>,
+  splits: {} as Record<string, unknown>, quantity: 10, startPrice: 100, extra: false,
+}));
+
+vi.mock("@/lib/raceClock", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/raceClock")>(),
+  advanceRaceClock: async () => undefined,
+}));
+vi.mock("@/lib/race", () => ({
+  getRace: async () => ({ name: "Race", currency: "USD", startingCapital: 3000, status: state.status,
+    startedAt: new Date(state.startedAt), endAt: new Date("2026-12-31T00:00:00Z"), finishedAt: null }),
+}));
+vi.mock("@/lib/mergerMap", () => ({ mergerMappings: [] }));
+vi.mock("@/lib/applyCorporateActions", () => ({
+  applyConfiguredMappings: async () => [], applySplitsFromQuotes: async () => false, recoverPunctuation: async () => false,
+  readActionLogOrReport: async () => ({ ...emptyActionLog(), appliedSplitsByPosition: state.splits }),
+}));
+vi.mock("@/lib/prices", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/prices")>(),
+  getPrices: async () => new Map(Object.entries(state.quotes).map(([symbol, quote]) => [`yahoo:${symbol}`, quote])),
+}));
+vi.mock("@/lib/data", () => {
+  const row = (id: number, symbol: string, extra: object) => ({ id, playerId: 1, assetId: id, allocation: 1000, quantity: 10, startPrice: 100,
+    pickIndex: id, side: "long", isMvp: false, asset: { id, symbol, name: symbol, type: "equity", priceSource: "yahoo", sourceId: symbol, quoteCurrency: "USD" }, ...extra });
+  return {
+    getPlayersWithPositions: async () => [{ id: 1, name: "Ada", strategy: "", color: "#000", positions: [
+      row(1, "MVP", { isMvp: true, quantity: state.quantity, startPrice: state.startPrice }),
+      row(2, "LONG", {}),
+      row(3, "SHRT", { side: "short", pickIndex: null }),
+      row(4, "CASH", { pickIndex: null, quantity: 1000, startPrice: 1, asset: { id: 4, symbol: "CASH", name: "Cash", type: "cash", priceSource: "none", sourceId: "", quoteCurrency: "USD" } }),
+    ] }],
+    getSnapshotsWithPlayers: async () => [],
+  };
+});
+
+const { GET } = await import("@/app/api/standings/route");
+type Row = { todayChange: number | null; todayPct: number | null; lastSession: string | null; currentValue: number;
+  positions: { symbol: string; todayGainPct: number | null }[] };
+async function ada(): Promise<Row> {
+  const response = await GET(new NextRequest("http://localhost/api/standings"));
+  return (await response.json() as { players: Row[] }).players[0];
+}
+const quote = (price: number, previousClose?: number, marketTime = Date.now() / 1000): PriceResult =>
+  ({ price, ...(previousClose === undefined ? {} : { previousClose }), marketTime, gmtOffset: 0 });
+
+beforeEach(() => {
+  clearQuoteCaches();
+  Object.assign(state, { status: "running", startedAt: "2026-07-01T09:00:00Z", splits: {}, quantity: 10, startPrice: 100,
+    quotes: { MVP: quote(120, 110), LONG: quote(90, 100), SHRT: quote(130, 120) } });
+});
+
+describe("standings todayChange", () => {
+  it("scores both ends of the day like the leaderboard does: MVP twice, short inverted, cash still", async () => {
+    // MVP 1200 -> 1400, long 1000 -> 900, short -200 -> -300, cash 1000 -> 1000.
+    const row = await ada();
+    expect(row.currentValue).toBe(3000);
+    expect(row.todayChange).toBeCloseTo(0);
+    state.quotes.LONG = quote(100, 100);
+    clearQuoteCaches();
+    const flat = await ada();
+    expect(flat.todayChange).toBeCloseTo(100);
+    expect(flat.todayPct).toBeCloseTo(100 / 3000 * 100);
+  });
+
+  it("does not move for prices beyond the MVP floor and the short cap", async () => {
+    state.quotes = { MVP: quote(20, 45), LONG: quote(100, 100), SHRT: quote(300, 210) };
+    expect((await ada()).todayChange).toBe(0);
+  });
+
+  it.each([["no previous close", quote(90)], ["no quote", { error: "timeout" }], ["a junk close", quote(90, 0)]])(
+    "is unknown, not partial, when one holding has %s", async (_, broken) => {
+      state.quotes.LONG = broken;
+      expect(await ada()).toMatchObject({ todayChange: null, todayPct: null });
+    });
+
+  it("starts the first day at the start price for the total and for each holding", async () => {
+    state.startedAt = new Date().toISOString();
+    state.quotes = { MVP: quote(101, 80), LONG: quote(100), SHRT: quote(99, 150) };
+    const row = await ada();
+    expect(row.todayChange).toBeCloseTo(20 + 0 + 10);
+    expect(row.todayChange).toBeCloseTo(row.currentValue - 3000);
+    expect(row.positions.find((position) => position.symbol === "MVP")!.todayGainPct).toBeCloseTo(1);
+  });
+
+  it("does not show a split as a crash when the feed still quotes the old close", async () => {
+    Object.assign(state, { quantity: 100, startPrice: 10, splits: { 1: [{ id: "s", date: Date.now() / 1000 - 3600, ratio: 10 }] } });
+    state.quotes = { MVP: quote(12, 110), LONG: quote(100, 100), SHRT: quote(120, 120) };
+    const row = await ada();
+    expect(row.todayChange).toBeCloseTo(200);
+    expect(row.positions.find((position) => position.symbol === "MVP")!.todayGainPct).toBeCloseTo((12 / 11 - 1) * 100);
+  });
+
+  it.each(["finished", "drafted"])("says nothing when the race is %s", async (status) => {
+    state.status = status;
+    expect(await ada()).toMatchObject({ todayChange: null, todayPct: null, lastSession: null });
+  });
+
+  it("names the session when no market has opened yet today", async () => {
+    const day = 24 * 3600, old = Date.now() / 1000 - 3 * day;
+    state.quotes = { MVP: quote(120, 110, old), LONG: quote(90, 100, old - day), SHRT: quote(130, 120, old - day) };
+    expect((await ada()).lastSession).toBe(new Date(old * 1000).toISOString().slice(0, 10));
+  });
+});
+
+describe("dayStartPrice", () => {
+  const base = { startPrice: 100, startedAt: new Date("2026-07-03T15:00:00Z"), session: { marketTime: sec("2026-07-03T20:00:00Z"), gmtOffset: NEW_YORK },
+    quote: { price: 104, previousClose: 90, pricingStatus: "live", possibleCorporateAction: false, priceBasis: "live" } as const };
+
+  it("keeps the start price over the weekend after a Friday start, then uses Friday's close", () => {
+    expect(dayStartPrice({ ...base, now: new Date("2026-07-05T12:00:00Z") })).toBe(100);
+    const monday = { ...base, session: { marketTime: sec("2026-07-06T14:00:00Z"), gmtOffset: NEW_YORK }, quote: { ...base.quote, previousClose: 104 } };
+    expect(dayStartPrice({ ...monday, now: new Date("2026-07-06T14:00:00Z") })).toBe(104);
+  });
+
+  it("uses the exchange's calendar, not UTC's", () => {
+    // 00:30 UTC on the 4th is still the evening of the 3rd in New York.
+    const late = { ...base, session: { marketTime: sec("2026-07-04T00:30:00Z"), gmtOffset: NEW_YORK } };
+    expect(dayStartPrice({ ...late, now: new Date("2026-07-04T00:30:00Z") })).toBe(100);
+  });
+
+  it("restates an old close for a split or a reverse split, and leaves a restated one alone", () => {
+    const now = new Date("2026-08-03T20:00:00Z");
+    const session = { marketTime: now.getTime() / 1000, gmtOffset: NEW_YORK };
+    const at = (price: number, previousClose: number, splits: AppliedSplit[]) =>
+      dayStartPrice({ ...base, now, session, splits, quote: { ...base.quote, price, previousClose } });
+    const split = (ratio: number, date = "2026-08-03T13:30:00Z"): AppliedSplit => ({ id: "x", date: sec(date), ratio });
+    expect(at(51, 100, [split(2)])).toBe(50);
+    expect(at(51, 50, [split(2)])).toBe(50);
+    expect(at(980, 100, [split(0.1)])).toBe(1000);
+    expect(at(51, 100, [split(2, "2026-07-20T13:30:00Z")])).toBe(100);
+  });
+});
+
+it("reports the money but no percentage when the day started at nothing", () => {
+  expect(playerToday([{ value: 50, dayStartValue: 0 }])).toEqual({ todayChange: 50, todayPct: null });
+  expect(playerToday([])).toEqual({ todayChange: null, todayPct: null });
+});
+
+it("does not count crypto as an open market, nor a book of only crypto as a closed one", () => {
+  const now = new Date("2026-07-04T12:00:00Z");
+  const friday = { type: "equity", marketTime: sec("2026-07-03T20:00:00Z"), gmtOffset: NEW_YORK };
+  const crypto = { type: "crypto", marketTime: sec("2026-07-04T11:59:00Z"), gmtOffset: 0 };
+  expect(lastSessionDay([friday, crypto], now)).toBe("2026-07-03");
+  expect(lastSessionDay([crypto], now)).toBeNull();
+  expect(lastSessionDay([friday], new Date("2026-07-03T22:00:00Z"))).toBeNull();
+});

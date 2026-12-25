@@ -14,6 +14,9 @@ export type PriceSuccess = {
   quotedSymbol?: string;
   /** Splits embedded in the quote response (usually only those inside the requested range). */
   splits?: YahooSplit[];
+  /** Unix seconds of the last trade and the exchange's UTC offset, to tell which session the price is from. */
+  marketTime?: number;
+  gmtOffset?: number;
 };
 /** `quotedSymbol` is set when Yahoo answered for a different instrument than requested. */
 export type PriceResult = PriceSuccess | { error: string; quotedSymbol?: string };
@@ -110,6 +113,8 @@ async function yahooPricePoint(ticker: string): Promise<PriceSuccess> {
     ...(previous === undefined ? {} : { previousClose: previous }),
     ...(quotedSymbol ? { quotedSymbol } : {}),
     ...(splits.length > 0 ? { splits } : {}),
+    ...(typeof meta.regularMarketTime === "number" ? { marketTime: meta.regularMarketTime } : {}),
+    ...(typeof meta.gmtoffset === "number" ? { gmtOffset: meta.gmtoffset } : {}),
   };
 }
 
@@ -259,6 +264,8 @@ async function getPricePoint(
     ...(raw.previousClose === undefined ? {} : { previousClose: raw.previousClose * rate }),
     ...(raw.quotedSymbol ? { quotedSymbol: raw.quotedSymbol } : {}),
     ...(raw.splits ? { splits: raw.splits } : {}),
+    ...(raw.marketTime === undefined ? {} : { marketTime: raw.marketTime }),
+    ...(raw.gmtOffset === undefined ? {} : { gmtOffset: raw.gmtOffset }),
   };
 }
 

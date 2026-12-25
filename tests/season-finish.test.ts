@@ -15,7 +15,7 @@ import ShortResults from "@/components/ShortResults";
 const short = (value: number, extra: Partial<Position> = {}): Position => ({ positionId: 1, assetId: 1, symbol: "ACME", name: "Acme", logoUrl: "/x.png",
   startPrice: 100, currentPrice: 100 - value / 10, value, todayGainPct: 0, gainPct: value / 10, marketGainPct: 0, side: "short", type: "equity", pricingStatus: "live", ...extra });
 const player = (id: number, name: string, currentValue: number, positions: Position[] = []): Player => ({ id, name, strategy: "", color: "#1795fa",
-  currentValue, gainPct: (currentValue - 10000) / 100, rankMovement: 0, daysLed: 3, personality: "", achievements: [], bestPick: null, worstPick: null, positions, profileHistory: [] });
+  currentValue, gainPct: (currentValue - 10000) / 100, rankMovement: 0, daysLed: 3, personality: "", achievements: [], bestPick: null, worstPick: null, positions });
 const shortOf = (playerId: number, targetPlayerId: number | null, extra = {}) => ({ playerId, targetPlayerId, symbol: `T${playerId}`, ...extra });
 const season = (players: Player[], extra: Partial<Standings["race"]> = {}): Standings => ({
   race: { name: "Race", currency: "USD", startingCapital: 10000, status: "finished", startedAt: "2027-01-04T15:00:00Z", endAt: "2027-12-31T21:00:00Z",

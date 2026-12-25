@@ -314,8 +314,8 @@ export default function Home() {
             <ul className="space-y-2">
               {draft.roster.map((player) => (
                 <li key={player.id} className="flex items-center gap-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-                  <span className="h-3 w-3 rounded-full" style={{ background: player.color }} />
-                  <span className="font-semibold">{player.name}</span>
+                  <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: player.color }} />
+                  <span className="font-semibold wrap-anywhere">{player.name}</span>
                   <span className="text-sm text-gray-500">@{player.username}</span>
                 </li>
               ))}
@@ -326,7 +326,7 @@ export default function Home() {
         <DraftBoard draft={draft} onPick={onPick} onChooseMvp={onChooseMvp} onChooseShort={onChooseShort} pickError={pickError} mvpError={mvpError} />
       )}
 
-      {/* The celebration is modal; never let it cover the controls of the player now on the clock. */}
+      {/* The celebration covers the page; never let it cover the controls of the player now on the clock. */}
       {revealPick && !draft.yourTurn && (
         <PickReveal
           key={revealPick.pickIndex}

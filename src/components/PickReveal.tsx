@@ -33,8 +33,8 @@ export default function PickReveal({
     <div
       ref={attachDialog}
       className="pick-reveal fixed inset-0 z-50 grid place-items-center bg-black/75 p-4"
+      // Not modal: whoever is typing in the page behind it keeps the focus.
       role="dialog"
-      aria-modal="true"
       aria-label={`${player?.name ?? "Player"} drafted ${pick.symbol}`}
       onClick={(event) => {
         if (event.target === event.currentTarget) onDone();

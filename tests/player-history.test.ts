@@ -19,7 +19,7 @@ const chart = () => [...container.querySelectorAll("output")].filter((node) => !
 let container: HTMLElement;
 let root: Root;
 const fetchMock = vi.fn();
-const render = (value: Player | null) => act(async () => { root.render(value && createElement(PlayerHistory, { player: value })); });
+const render = (value: Player | null, live = true) => act(async () => { root.render(value && createElement(PlayerHistory, { player: value, live })); });
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -52,4 +52,11 @@ it("says so when loading fails, and loads again on request", async () => {
   await act(async () => container.querySelector("button")!.click());
   expect(chart()).toHaveLength(2);
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("loads the final days when the race finishes while the row is open", async () => {
+  fetchMock.mockResolvedValueOnce(reply(3)).mockResolvedValueOnce({ ok: true, json: async () => ({ profileHistory: [{ date: "Start", Total: 0, ACME: 0 }, { date: "2027-12-31", Total: 5, ACME: 10 }] }) });
+  await render(player(3, 3));
+  await render(player(3, 5), false);
+  expect(chart()).toEqual([{ date: "Start", Total: 0, ACME: 0 }, { date: "2027-12-31", Total: 5, ACME: 10 }]);
 });

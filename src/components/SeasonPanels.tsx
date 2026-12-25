@@ -82,7 +82,7 @@ export default function SeasonPanels({ weekly, startedAt, finished }: {
           )}
         </p>
         <div className="space-y-2">
-          {matchups.length === 0 && <p className="text-sm text-gray-500">Fixtures appear after the race starts.</p>}
+          {matchups.length === 0 && <p className="text-sm text-gray-500">{startedAt ? "A head-to-head needs at least two players." : "Fixtures appear after the race starts."}</p>}
           {matchups.map((matchup) => {
             const unknown = matchup.returnA === null || matchup.returnB === null;
             const badge = (id: number) => matchup.winnerId !== id ? null : complete ? "Won" : "Ahead";

@@ -73,6 +73,61 @@ describe("draft board clock", () => {
     }
   });
 
+  it("keeps a pick that was ready to lock through a pause, and only for the same turn", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers();
+    const result = { symbol: "BLUE", name: "Blue Corp", exchange: "NYSE", type: "equity", logoUrl: "/logo.png", alternatives: [] };
+    vi.stubGlobal("fetch", async (url: string) => Response.json(url.includes("/search?") ? { results: [result] } : { ...result, price: 1, currency: "USD" }));
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    const show = (state: DraftState) => act(() => root.render(createElement(DraftBoard, { draft: receiveDraft(state), onPick: () => {} })));
+    const lock = () => Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Lock BLUE");
+    try {
+      await show({ ...draft, yourTurn: true });
+      const input = container.querySelector("input")!;
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "blue");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      await act(async () => input.form!.requestSubmit());
+      expect(lock()).toBeDefined();
+      const paused = pauseClock(clock, 1200);
+      await show({ ...draft, clock: clockView(paused, 1300), yourTurn: false });
+      expect(lock()!.matches(":disabled")).toBe(true);
+      await act(() => (document.activeElement as HTMLElement).blur()); // A browser does this when the button is disabled.
+      await show({ ...draft, clock: clockView(resumeClock(paused, 1400), 1400), yourTurn: true });
+      expect(lock()!.matches(":disabled")).toBe(false);
+      expect(document.activeElement).toBe(lock());
+      const next = applyPick(clock, { ...clock.turn!, receivedAt: 900, now: 1000 });
+      await show({ ...draft, clock: clockView(pauseClock(next, 1100), 1100), currentPlayerId: 2, yourTurn: false });
+      expect(container.querySelector("fieldset")).toBeNull();
+    } finally {
+      await act(() => root.unmount());
+      container.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts the secrets over for another account in the same browser", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const asset = (id: number, playerId: number, symbol: string) => ({ id, pickIndex: id - 1, playerId, symbol, name: `${symbol} Corp`, type: "equity", logoUrl: "/logo.png", isMvp: false });
+    const drafted = { ...draft, status: "drafted", clock: null, currentPlayerId: null, yourTurn: false, picks: [asset(1, 1, "AAA"), asset(2, 2, "BBB")] };
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    const show = (state: DraftState) => act(() => root.render(createElement(DraftBoard, { draft: state, onPick: () => {}, onChooseMvp: () => {}, onChooseShort: async () => {} })));
+    try {
+      await show({ ...drafted, yourPlayerId: 1, yourMvpSymbol: "AAA" });
+      await act(() => Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Peek")!.click());
+      expect(container.querySelector("#secret-mvp")!.textContent).toContain("AAA");
+      await show({ ...drafted, yourPlayerId: 2, yourMvpSymbol: "BBB" });
+      expect(container.querySelector("#secret-mvp")!.textContent).not.toContain("BBB");
+    } finally {
+      await act(() => root.unmount());
+      container.remove();
+    }
+  });
+
   it("keeps the lower local deadline across delayed polls, but resets after a pause", () => {
     const first = receiveDraft(draft, null, 100);
     const delayed = receiveDraft({ ...draft, clock: clockView(clock, 1000) }, first, 1600);

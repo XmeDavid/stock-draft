@@ -123,6 +123,14 @@ describe("on the page", () => {
     expect(dialog()).not.toBeNull();
   });
 
+  it("closes when the race is reset, so it never covers the next draft", async () => {
+    await show(race({ mvpRevealed: false }));
+    await show(race());
+    expect(dialog()).not.toBeNull();
+    await show(race({ mvpRevealed: false, status: "registration", picks: [], shorts: [], snapshotAt: NOW + 2000 }));
+    expect(dialog()).toBeNull();
+  });
+
   it("still plays when the race has already started for a page that was open before", async () => {
     await show(race({ mvpRevealed: false }));
     await show(race({ status: "running", snapshotAt: NOW + 2000 }));

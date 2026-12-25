@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AssetLogo from "@/components/AssetLogo";
 import StockPicker from "@/components/StockPicker";
 import DraftedPanel from "@/components/DraftedPanel";
@@ -225,10 +225,10 @@ function TimeBanks({ draft, columns, remaining }: { draft: DraftState; columns: 
       display = `-${duration(balance.overtimeMs + live, true)}`;
     } else if (balance?.bankMs != null) display = duration(balance.bankMs - (active ? elapsed : 0));
     return (
-      <li key={playerId} className={`flex items-center gap-2 rounded-full border px-3 py-1 text-sm ${active
+      <li key={playerId} className={`flex max-w-full items-center gap-2 rounded-3xl border px-3 py-1 text-sm ${active
         ? "border-white bg-white font-semibold text-gray-950" : "border-white/15 bg-white/5 text-gray-200"}`}>
-        <span className="h-2 w-2 rounded-full" style={{ background: player.color }} />
-        {player.name}{playerId === draft.yourPlayerId ? " (you)" : ""}
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: player.color }} />
+        <span className="wrap-anywhere">{player.name}{playerId === draft.yourPlayerId ? " (you)" : ""}</span>
         {display && <span className="font-mono tabular-nums">{display}</span>}
       </li>
     );
@@ -271,7 +271,10 @@ export default function DraftBoard({
 
   const byId = new Map(roster.map((p) => [p.id, p]));
   const currentPlayer = draft.currentPlayerId === null ? undefined : byId.get(draft.currentPlayerId);
-  const canPick = !draft.clock?.paused && (adminPick ? status === "drafting" && currentPlayer !== undefined : draft.yourTurn);
+  const paused = !!draft.clock?.paused;
+  // The picker stays through a pause, so a search or a pick that was ready to lock is still there on resume.
+  const showPicker = status === "drafting" && currentPlayer !== undefined
+    && (adminPick || draft.yourTurn || (paused && draft.yourPlayerId === currentPlayer.id));
   const columns = order.map((id) => byId.get(id)).filter((p): p is DraftPlayer => p !== undefined);
   const byPlayer = new Map(columns.map(player => [player.id, [] as DraftPick[]]));
   for (const pick of [...picks].sort((left, right) => left.pickIndex - right.pickIndex)) byPlayer.get(pick.playerId)?.push(pick);
@@ -295,6 +298,11 @@ export default function DraftBoard({
     watcher?.observe(node);
     return () => { watcher?.disconnect(); picker.current = null; setPickerHidden(false); };
   }, []);
+  // A pause takes the focus out of the picker. Hand it back on resume, unless the player is busy elsewhere.
+  useEffect(() => {
+    if (paused || !yourTurn || document.activeElement !== document.body) return;
+    (picker.current?.querySelector<HTMLElement>("[data-lock]") ?? picker.current?.querySelector("input"))?.focus({ preventScroll: true });
+  }, [paused, yourTurn]);
   function findPicker() {
     picker.current?.querySelector("input")?.focus({ preventScroll: true });
     picker.current?.scrollIntoView({ block: "start" });
@@ -308,23 +316,24 @@ export default function DraftBoard({
   return (
     <div className="space-y-5 [--clock-room:7rem]">
       {status === "drafted" && (
-        <DraftedPanel draft={draft} onChooseMvp={onChooseMvp} onChooseMvpForPlayer={onChooseMvpForPlayer}
+        // Another account in this browser starts with its own secrets sealed and nothing chosen.
+        <DraftedPanel key={draft.yourPlayerId} draft={draft} onChooseMvp={onChooseMvp} onChooseMvpForPlayer={onChooseMvpForPlayer}
           onChooseShort={onChooseShort} mvpError={mvpError} admin={adminMvp} />
       )}
 
       {status === "drafting" && (
         <ClockBar draft={draft} remaining={remaining} currentPick={(byPlayer.get(draft.currentPlayerId ?? -1)?.length ?? 0) + 1}
-          yourTurn={yourTurn} warning={warning} sound={playing} onFindPicker={canPick && pickerHidden ? findPicker : undefined} />
+          yourTurn={yourTurn} warning={warning} sound={playing} onFindPicker={showPicker && !paused && pickerHidden ? findPicker : undefined} />
       )}
 
-      {canPick && currentPlayer && (
-        <fieldset disabled={draft.clock?.pending || remaining === 0} ref={attachPicker} className="min-w-0 scroll-mt-(--clock-room) disabled:opacity-60">
+      {showPicker && (
+        <fieldset disabled={paused || draft.clock?.pending || remaining === 0} ref={attachPicker} className="min-w-0 scroll-mt-(--clock-room) disabled:opacity-60">
           <StockPicker key={turnSeq}
-            label={adminPick ? `Pick for ${currentPlayer?.name}` : "Your pick — find an asset"}
+            label={adminPick ? `Pick for ${currentPlayer.name}` : "Your pick — find an asset"}
             onConfirm={symbol => onPick(symbol, turnSeq, currentPlayer.id)} error={pickError} takenBy={takenBy} />
         </fieldset>
       )}
-      {!canPick && pickError && <p className="text-sm text-red-700 dark:text-red-400">{pickError}</p>}
+      {!showPicker && pickError && <p className="text-sm text-red-700 dark:text-red-400">{pickError}</p>}
 
       {status === "drafting" && <TimeBanks draft={draft} columns={columns} remaining={remaining} />}
 

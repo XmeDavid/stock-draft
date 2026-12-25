@@ -67,6 +67,8 @@ export default function ShortResults({ shorts, players, cap, currency, live }: {
         {rows.map(({ short, owner, target, position }) => {
           const value = position?.value ?? 0;
           const settled = position?.type === "cash";
+          // From the same answer as the price: the draft can still hold the ticker from before a rename.
+          const symbol = position && !settled ? position.symbol.split("~")[0] : short.currentSymbol ?? short.symbol;
           const note = position && priceNote(position);
           const share = cap > 0 ? Math.min(1, Math.abs(value) / cap) * 50 : 0;
           return (
@@ -75,11 +77,11 @@ export default function ShortResults({ shorts, players, cap, currency, live }: {
                 <PlayerName player={owner} /> shorted {target ? <PlayerName player={target} /> : "a rival"}’s pick
               </p>
               <div className="mt-2 flex items-center gap-3">
-                <AssetLogo key={position?.logoUrl} src={position?.logoUrl ?? ""} symbol={short.currentSymbol ?? short.symbol} name={position?.name ?? short.symbol} size={34} color={owner?.color} />
+                <AssetLogo key={position?.logoUrl} src={position?.logoUrl ?? ""} symbol={symbol} name={position?.name ?? short.symbol} size={34} color={owner?.color} />
                 <span className="min-w-0 flex-1">
                   <strong className="block font-mono wrap-anywhere">
                     {short.symbol}
-                    {short.currentSymbol && <span className="font-sans text-xs font-normal text-gray-500 dark:text-gray-400"> now {short.currentSymbol}</span>}
+                    {symbol !== short.symbol && <span className="font-sans text-xs font-normal text-gray-500 dark:text-gray-400"> now {symbol}</span>}
                   </strong>
                   {/* A buyout turns the holding into cash, so its prices per share no longer mean anything. */}
                   {position && (

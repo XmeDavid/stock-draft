@@ -31,6 +31,8 @@ const IDLE: Search = { state: "idle", results: [] };
 const TICKER = /^[A-Z0-9][A-Z0-9.\-=&]{0,19}$/;
 const MIN_LIST = 160;
 const MAX_LIST = 416;
+/** The turn's clock is running: a search or quote slower than this no longer holds the player up. A late answer still shows. */
+const PATIENCE_MS = 4000;
 
 const nobody = () => null;
 
@@ -129,7 +131,8 @@ export default function StockPicker({
         if (!controller.signal.aborted) setSearch({ state: "failed", results: [] });
       }
     }, 250);
-    controller.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+    const late = window.setTimeout(() => setSearch(now => now.state === "loading" ? { state: "failed", results: [] } : now), PATIENCE_MS);
+    controller.signal.addEventListener("abort", () => { window.clearTimeout(timer); window.clearTimeout(late); }, { once: true });
   }
 
   async function choose(result: Listing) {
@@ -142,15 +145,21 @@ export default function StockPicker({
     setAttempted(null);
     setQuoting(true);
     setMessage("");
+    const giveUp = () => { setQuoting(false); setMessage("Quote unavailable. You can still lock this ticker."); };
+    const late = window.setTimeout(giveUp, PATIENCE_MS);
+    controller.signal.addEventListener("abort", () => window.clearTimeout(late), { once: true });
     try {
       const response = await fetch(`/api/assets/preview?symbol=${encodeURIComponent(result.symbol)}`, { signal: controller.signal });
       if (!response.ok) throw new Error("Quote unavailable");
       const quote: Quote = await response.json();
-      if (!controller.signal.aborted) setSelected({ ...result, quote });
+      if (controller.signal.aborted) return;
+      setSelected({ ...result, quote });
+      setQuoting(false);
+      setMessage("");
     } catch {
-      if (!controller.signal.aborted) setMessage("Quote unavailable. You can still lock this ticker.");
+      if (!controller.signal.aborted) giveUp();
     } finally {
-      if (!controller.signal.aborted) setQuoting(false);
+      window.clearTimeout(late);
     }
   }
 
@@ -225,7 +234,7 @@ export default function StockPicker({
   }
 
   async function lockPick() {
-    if (!selected || locking) return;
+    if (!selected || locking || unnamed) return;
     setLocking(true);
     setAttempted(selected.symbol);
     try { await onConfirm(selected.symbol); } finally {
@@ -238,8 +247,11 @@ export default function StockPicker({
   }
 
   const { quote } = selected ?? {};
-  const name = selected?.name || quote?.name || "";
-  const type = selected?.type || quote?.type || "";
+  // The server drafts the company its own quote names. A quote without a name repeats the symbol.
+  const name = (quote?.name !== quote?.symbol && quote?.name) || selected?.name || quote?.name || "";
+  const type = quote?.type || selected?.type || "";
+  // A typed ticker can be another company than the player thinks: say which one before it can be locked.
+  const unnamed = quoting && !name;
   // The server judges the company by the name in the quote, which can differ from the search result.
   const selectedTakenBy = selected && takenBy([selected, { symbol: selected.symbol, name: quote?.name ?? name, type: quote?.type ?? type }]);
   const shownError = selected && attempted === selected.symbol ? error : "";
@@ -369,11 +381,11 @@ export default function StockPicker({
               {quote ? ` · ${quote.price.toLocaleString(undefined, { maximumFractionDigits: 4 })} ${quote.currency}` : quoting ? " · Getting the price…" : ""}
             </p>
           </div>
-          <button type="button" ref={attachLock} disabled={locking || selectedTakenBy !== null}
+          <button type="button" ref={attachLock} data-lock disabled={locking || selectedTakenBy !== null} aria-disabled={unnamed || undefined}
             // A held Enter or the second half of a double-click chose the asset; neither may lock it.
             onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
             onClick={event => { if (event.detail < 2) void lockPick(); }}
-            className="min-h-12 w-full truncate rounded-xl bg-indigo-600 px-6 py-2 text-lg font-bold text-white outline-offset-2 hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:opacity-50 sm:w-auto sm:max-w-64">
+            className="min-h-12 w-full truncate rounded-xl bg-indigo-600 px-6 py-2 text-lg font-bold text-white outline-offset-2 hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:opacity-50 aria-disabled:opacity-50 sm:w-auto sm:max-w-64">
             {locking ? "Locking…" : `Lock ${selected.symbol}`}
           </button>
         </div>

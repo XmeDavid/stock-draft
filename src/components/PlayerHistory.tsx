@@ -45,12 +45,12 @@ async function loadHistory(key: string, playerId: number) {
 }
 
 /** One player's return history, per holding, inside their expanded leaderboard row. */
-export default function PlayerHistory({ player }: { player: Player }) {
+export default function PlayerHistory({ player, live: running }: { player: Player; live: boolean }) {
   const symbols = player.positions
     .filter((position) => position.pickIndex === undefined ? position.symbol !== "CASH" : position.pickIndex !== null || position.side === "short")
     .map(profileSeriesKey);
-  // A renamed or converted holding is a new series, so it needs a new history.
-  const key = [player.id, ...player.positions.map(profileSeriesKey)].join("|");
+  // A renamed or converted holding is a new series, so it needs a new history. So does the finish, which adds the final day.
+  const key = [player.id, running ? "live" : "final", ...player.positions.map(profileSeriesKey)].join("|");
   const entry = useSyncExternalStore(subscribe, () => entries.get(key), () => undefined);
 
   // Runs on opening and again with every standings update, which also retries a failed load.

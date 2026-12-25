@@ -27,10 +27,14 @@ const isHidden = () => document.visibilityState === "hidden";
  */
 export default function SecretsReveal({ draft }: { draft: DraftState }) {
   const [seen, setSeen] = useState(() => ({ draft, watch: watchDraft(null, draft, draft.snapshotAt) }));
-  if (seen.draft !== draft) setSeen({ draft, watch: watchDraft(seen.watch, draft, draft.snapshotAt) });
-  const { watch } = seen;
   // Fixed when it starts, so a poll or the race start cannot change or end it halfway.
   const [scenes, setScenes] = useState<RevealScene[] | null>(null);
+  if (seen.draft !== draft) {
+    setSeen({ draft, watch: watchDraft(seen.watch, draft, draft.snapshotAt) });
+    // Secrets that are hidden again belong to a new race, and the old show would cover its draft.
+    if (scenes && !draft.mvpRevealed) setScenes(null);
+  }
+  const { watch } = seen;
   const close = useCallback(() => setScenes(null), []);
 
   useEffect(() => {

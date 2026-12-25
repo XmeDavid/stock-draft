@@ -106,6 +106,55 @@ it("marks a drafted company, skips it by keyboard and refuses a click on it", as
   expect(button("Lock NEM")).toBeDefined();
 });
 
+it("offers the exact ticker when the search does not answer, and still shows a late answer", async () => {
+  const late = Promise.withResolvers<Response>();
+  search = () => late.promise;
+  await render();
+  await type("GOLD");
+  expect(container.textContent).toContain("Searching…");
+  await act(() => vi.advanceTimersByTimeAsync(4000));
+  expect(active()).toContain("Use ticker GOLD");
+  await act(async () => late.resolve(Response.json({ results: [gold] })));
+  expect(active()).toContain("Gold.com");
+});
+
+it("names a typed ticker before it can be locked, but does not wait for a quote that never comes", async () => {
+  search = async () => Response.json({ results: [] });
+  const quotes = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
+  await render();
+  for (const [index, symbol] of ["ACME", "WAIT"].entries()) {
+    await type(symbol);
+    vi.mocked(fetch).mockReturnValueOnce(quotes[index].promise);
+    await enter();
+    expect(document.activeElement).toBe(button(`Lock ${symbol}`));
+    await act(async () => button(`Lock ${symbol}`)!.click());
+    expect(onConfirm).not.toHaveBeenCalled();
+    if (index === 0) {
+      await act(async () => quotes[0].resolve(Response.json({ ...listing("ACME", "Acme Corp"), price: 1, currency: "USD" })));
+      expect(container.textContent).toContain("Acme Corp");
+      expect(button("Lock ACME")!.getAttribute("aria-disabled")).toBeNull();
+    }
+  }
+  await act(() => vi.advanceTimersByTimeAsync(4000));
+  expect(container.textContent).toContain("You can still lock this ticker");
+  await act(async () => button("Lock WAIT")!.click());
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith("WAIT");
+});
+
+it("shows the company the server will draft when it differs from the search result", async () => {
+  await render();
+  await type("gold");
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...listing("GOLD", "Another Company"), price: 1, currency: "USD" }));
+  await enter();
+  expect(container.textContent).toContain("Another Company");
+  expect(container.textContent).not.toContain("Gold.com, Inc.");
+  // A quote without a name repeats the symbol; the search result says more.
+  await type("gold");
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...listing("GOLD", "GOLD"), price: 1, currency: "USD" }));
+  await enter();
+  expect(container.textContent).toContain("Gold.com, Inc.");
+});
+
 it("blocks a typed ticker once its quote shows the company is taken", async () => {
   search = async () => Response.json({ results: [] });
   await render({ takenBy: listings => listings.some(({ name }) => name === "Alphabet Inc.") ? "Marta" : null });

@@ -349,7 +349,7 @@ export default function Leaderboard({ players, currency, live = true, onOpenChan
                   </div>
                 </div>
               </div>
-              <PlayerHistory player={p} />
+              <PlayerHistory player={p} live={live} />
               <Holdings player={p} live={live} />
             </div>
           )}

@@ -102,7 +102,12 @@ export function useDraftFeed() {
   const beginPick = useCallback(() => {
     const generation = feed.current.generation;
     setPickError("");
-    return (message: string) => { if (generation === feed.current.generation) setPickError(message); };
+    return (message: string) => {
+      if (generation !== feed.current.generation) return;
+      setPickError(message);
+      // The check is over: the player can try again without waiting for the next poll to say so.
+      setDraft(held => held?.clock?.pending ? { ...held, clock: { ...held.clock, pending: false, pendingSince: null } } : held);
+    };
   }, []);
   return { draft, poll, pickError, beginPick };
 }
@@ -266,8 +271,11 @@ export default function DraftBoard({
 }) {
   const { order, roster, picks, picksPerPlayer, status } = draft;
   const sampled = useSyncExternalStore(draft.localDeadline === undefined ? noTimer : subscribeTime, readTime, initialTime);
-  const remaining = draft.clock?.deadline == null ? null : Math.max(0, draft.localDeadline === undefined
-    ? draft.clock.deadline - draft.clock.serverNow : draft.localDeadline - Math.max(sampled, draft.clockReceivedAt ?? sampled));
+  // While a pick is being checked the clock stands at the moment it arrived.
+  const remaining = draft.clock?.deadline == null ? null : Math.max(0,
+    draft.clock.pendingSince !== null ? draft.clock.deadline - draft.clock.pendingSince
+      : draft.localDeadline === undefined ? draft.clock.deadline - draft.clock.serverNow
+      : draft.localDeadline - Math.max(sampled, draft.clockReceivedAt ?? sampled));
 
   const byId = new Map(roster.map((p) => [p.id, p]));
   const currentPlayer = draft.currentPlayerId === null ? undefined : byId.get(draft.currentPlayerId);

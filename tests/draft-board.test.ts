@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import DraftBoard, { receiveDraft, useDraftFeed, type DraftState } from "@/components/DraftBoard";
-import { advanceClock, applyPick, clockView, createClock, pauseClock, reservePick, resumeClock } from "@/lib/draftClock";
+import { advanceClock, applyPick, clockView, createClock, pauseClock, releasePick, reservePick, resumeClock } from "@/lib/draftClock";
 
 const clock = createClock({ order: [1, 2], picksPerPlayer: 1, now: 0, config: { bankMs: 2000, graceMs: 1000, overtimeShotMs: 1000 } });
 const draft: DraftState = {
@@ -161,6 +161,18 @@ describe("draft board clock", () => {
     expect(pending).toContain("<fieldset disabled");
     expect(pending).not.toContain("Time&#x27;s up");
   });
+});
+
+it("stands still at the moment a pick arrived while it is checked, in the clock and in the time bank", () => {
+  const minute = createClock({ order: [1, 2], picksPerPlayer: 1, now: 0, config: { bankMs: 60_000, overtimeShotMs: 1000 } });
+  const held = reservePick(minute, { ...minute.turn!, receivedAt: 10_000, now: 10_100, holdMs: 15_000 });
+  const running = receiveDraft({ ...draft, clock: clockView(minute, 9_000) }, null, 9_000);
+  const checking = receiveDraft({ ...draft, clock: clockView(held, 14_000) }, running, 14_000);
+  const times = (state: DraftState) => renderToStaticMarkup(createElement(DraftBoard, { draft: state, onPick: () => {} })).match(/\d\d:\d\d/g)!.slice(0, 2);
+  expect(times(checking)).toEqual(["00:50", "00:50"]);
+  // Refused: the check cost time after all.
+  const refused = receiveDraft({ ...draft, clock: clockView(releasePick(held, held.seq), 15_000) }, checking, 15_000);
+  expect(times(refused)).toEqual(["00:45", "00:45"]);
 });
 
 describe("draft feed ordering", () => {

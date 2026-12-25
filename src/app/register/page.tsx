@@ -13,8 +13,7 @@ export default function Register() {
   const [busy, setBusy] = useState(false);
   const router = useRouter();
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit() {
     setError("");
     setBusy(true);
     try {
@@ -40,7 +39,9 @@ export default function Register() {
       <p className="mb-4 text-sm text-gray-500">
         First time playing? <Link href="/#rules" className="font-semibold text-indigo-700 underline dark:text-indigo-300">Read the rules</Link>.
       </p>
-      <form onSubmit={submit} className="space-y-3">
+      {/* `action` is only for a form sent before the page was ready: React holds it and sends it then. Otherwise
+          `onSubmit` does, because React empties the fields after an action, also when it failed. */}
+      <form action={submit} onSubmit={(e) => { e.preventDefault(); void submit(); }} className="space-y-3">
         <input ref={inviteCode} placeholder="Invite code" className="w-full rounded border p-2" autoFocus />
         <input ref={username} placeholder="Username" autoComplete="username" className="w-full rounded border p-2" />
         <input ref={password} type="password" placeholder="Password" autoComplete="new-password" className="w-full rounded border p-2" />

@@ -8,8 +8,7 @@ export default function AdminLogin() {
   const [error, setError] = useState("");
   const router = useRouter();
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit() {
     const res = await fetch("/api/admin/login", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ password: password.current!.value }),
@@ -21,7 +20,9 @@ export default function AdminLogin() {
   return (
     <main className="mx-auto mt-24 max-w-sm p-4">
       <h1 className="mb-4 text-xl font-bold">Admin login</h1>
-      <form onSubmit={submit} className="space-y-3">
+      {/* `action` is only for a form sent before the page was ready: React holds it and sends it then. Otherwise
+          `onSubmit` does, because React empties the fields after an action, also when it failed. */}
+      <form action={submit} onSubmit={(e) => { e.preventDefault(); void submit(); }} className="space-y-3">
         <input ref={password} type="password" placeholder="Password" className="w-full rounded border p-2" autoFocus />
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button className="w-full rounded bg-gray-800 p-2 text-white">Log in</button>

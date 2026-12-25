@@ -61,6 +61,8 @@ export type ClockView = {
   turnStartedAt: number | null;
   turnIssuedAt: number | null;
   pending: boolean;
+  /** When the pick being checked arrived. If it is accepted, its player's time stopped there. */
+  pendingSince: number | null;
   deadline: number | null;
   bankMs: number | null;
   overtimeShotMs: number;
@@ -229,14 +231,14 @@ export function resumeClock(clock: DraftClock, now: number): DraftClock {
 
 export function clockView(clock: DraftClock, now: number): ClockView {
   const current = clock.turn?.playerId ?? null;
-  const pending = holdsTurn(clock, now);
+  const pendingSince = holdsTurn(clock, now) ? clock.pending!.receivedAt : null;
   // A pick being checked costs the time until it arrived, as `applyPick` will charge it.
-  const used = elapsed(clock, pending ? clock.pending!.receivedAt : now);
+  const used = elapsed(clock, pendingSince ?? now);
   const usage = { ...clock.overtimeMs };
   if (current !== null && clock.phase === "overtime") usage[current] += Math.min(clock.config.overtimeShotMs, used);
   return {
     phase: clock.phase, paused: clock.pausedAt !== null, serverNow: now,
-    pending,
+    pending: pendingSince !== null, pendingSince,
     turnIssuedAt: clock.turn?.issuedAt ?? null,
     turnSeq: clock.turn?.seq ?? null, currentPlayerId: current, turnStartedAt: clock.turn?.startedAt ?? null,
     deadline: turnDeadline(clock), bankMs: clock.config.bankMs, overtimeShotMs: clock.config.overtimeShotMs,

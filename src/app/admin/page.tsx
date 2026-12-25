@@ -126,6 +126,8 @@ export default function AdminConsole() {
       await post("/api/admin/draft/pick", { symbol, turnSeq, playerId });
     } catch (e) {
       reportError((e as Error).message);
+      void load().catch(() => {}); // Not awaited: the turn's clock is running, and the lock is free again.
+      return;
     }
     await load().catch(() => {});
   }, [post, load, beginPick]);

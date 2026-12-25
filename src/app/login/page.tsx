@@ -11,8 +11,7 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const router = useRouter();
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit() {
     setError("");
     setBusy(true);
     try {
@@ -32,7 +31,9 @@ export default function Login() {
   return (
     <main className="mx-auto mt-24 max-w-sm p-4">
       <h1 className="mb-4 text-xl font-bold">Log in</h1>
-      <form onSubmit={submit} className="space-y-3">
+      {/* `action` is only for a form sent before the page was ready: React holds it and sends it then. Otherwise
+          `onSubmit` does, because React empties the fields after an action, also when it failed. */}
+      <form action={submit} onSubmit={(e) => { e.preventDefault(); void submit(); }} className="space-y-3">
         <input ref={username} placeholder="Username" autoComplete="username" className="w-full rounded border p-2" autoFocus />
         <input ref={password} type="password" placeholder="Password" autoComplete="current-password" className="w-full rounded border p-2" />
         {error && <p className="text-sm text-red-600">{error}</p>}

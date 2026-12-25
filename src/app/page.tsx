@@ -146,19 +146,22 @@ export default function Home() {
 
   const onPick = useCallback(async (symbol: string, turnSeq: number) => {
     const reportError = beginPick();
+    const reload = () => loadDraft().catch(() => {});
     try {
       const response = await fetch("/api/draft/pick", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ symbol, turnSeq }),
+        // The server gives a check 15 seconds. After that this pick can no longer go through.
+        signal: AbortSignal.timeout(16_000),
       });
-      if (!response.ok) {
-        reportError(((await response.json().catch(() => ({}))) as { error?: string }).error ?? `Pick failed (HTTP ${response.status})`);
-      }
-    } catch (cause) {
-      reportError(String(cause));
+      if (response.ok) return await reload();
+      reportError(((await response.json().catch(() => ({}))) as { error?: string }).error ?? `Pick failed (HTTP ${response.status})`);
+    } catch {
+      reportError("The server did not answer. Check your connection and lock it again.");
     }
-    await loadDraft().catch(() => {});
+    // Not awaited: the turn's clock is running, and a slow reload must not keep the lock from the player.
+    void reload();
   }, [beginPick, loadDraft]);
 
   const onChooseMvp = useCallback(async (symbol: string) => {

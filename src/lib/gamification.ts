@@ -100,12 +100,14 @@ export function buildWeeklyMatchups(
     const complete = through.getTime() >= end;
     for (const [playerA, playerB] of pairingsForWeek(players, week)) {
       const returnFor = (playerId: number) => {
-        const rows = (byPlayer.get(playerId) ?? []).filter((point) => {
-          const time = point.date.getTime();
-          return time >= start && time < end;
-        });
-        if (rows.length < 2) return null;
-        return ((rows.at(-1)!.totalValue - rows[0].totalValue) / rows[0].totalValue) * 100;
+        const rows = (byPlayer.get(playerId) ?? []).filter((point) => point.date.getTime() < end);
+        const last = rows.at(-1);
+        if (!last || last.date.getTime() < start) return null;
+        // Measure from the last snapshot before the week, so the move into its first snapshot counts.
+        // Without one (week 1) the first snapshot is the base, and it needs a later one to compare with.
+        const base = rows.findLast((point) => point.date.getTime() < start) ?? rows[0];
+        if (base.date.getTime() === last.date.getTime()) return null;
+        return ((last.totalValue - base.totalValue) / base.totalValue) * 100;
       };
       const returnA = returnFor(playerA.id);
       const returnB = returnFor(playerB.id);

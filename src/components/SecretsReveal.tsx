@@ -253,7 +253,7 @@ function Scene({ scene, shortOpen }: { scene: RevealScene; shortOpen: boolean })
         <Card tone="short" sealed="Short" heading={scene.short.ownerName === null ? "Shorts" : `Shorts ${scene.short.ownerName}’s`}
           asset={scene.short} color={scene.color} open={shortOpen} />
       </div>
-      <div className="mt-4 grid min-h-20 content-start justify-items-center gap-2 text-center text-lg font-black sm:mt-6 sm:text-2xl">
+      <div className={`${styles.twists} mt-4 flex min-h-20 flex-wrap content-start justify-center gap-2 text-center text-lg font-black sm:mt-6 sm:text-2xl`}>
         {scene.mvpTwists.map((twist) => <Stamp key={twist} wait={MVP_TURNS_AT + 0.7} className="bg-amber-300 text-gray-950">{twist}</Stamp>)}
         {shortOpen && scene.shortTwists.map((twist, index) => <Stamp key={twist} wait={0.75 + index * 0.6} className="bg-rose-600 text-white">{twist}</Stamp>)}
       </div>

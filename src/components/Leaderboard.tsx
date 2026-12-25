@@ -1,10 +1,9 @@
 "use client";
 import { useState } from "react";
 import AssetLogo from "@/components/AssetLogo";
-import ProfileChart from "@/components/ProfileChart";
-import { profileSeriesKey } from "@/lib/profileHistory";
+import PlayerHistory from "@/components/PlayerHistory";
 
-type Position = {
+export type Position = {
   positionId: number;
   assetId: number;
   side?: string;
@@ -26,7 +25,7 @@ type Position = {
   priceBasis?: "live" | "last-snapshot" | "start" | "cash";
   hint?: string | null;
 };
-type Player = {
+export type Player = {
   id: number;
   name: string;
   strategy: string;
@@ -146,11 +145,7 @@ export default function Leaderboard({ players, currency, onOpenChange }: {
                   </div>
                 </div>
               </div>
-              <ProfileChart
-                history={p.profileHistory}
-                symbols={p.positions.filter((position) => position.pickIndex === undefined ? position.symbol !== "CASH" : position.pickIndex !== null || position.side === "short").map(profileSeriesKey)}
-                playerColor={p.color}
-              />
+              <PlayerHistory player={p} />
               <div className="overflow-x-auto border-t border-gray-200 dark:border-gray-800">
                 <table className="w-full min-w-max text-sm">
                   <thead><tr className="text-left text-gray-500">

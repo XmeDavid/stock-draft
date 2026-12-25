@@ -2,6 +2,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import AdminPlayers from "@/components/AdminPlayers";
 import CorporateActionsPanel from "@/components/CorporateActionsPanel";
 import DraftBoard, { useDraftFeed, type DraftState } from "@/components/DraftBoard";
 import { formatEuropeanDateTime } from "@/lib/dateFormat";
@@ -296,30 +297,10 @@ export default function AdminConsole() {
             </p>
           </section>
 
-          <section className="space-y-3">
-            <h2 className="text-lg font-semibold">Players ({draft.roster.length})</h2>
-            <ul className="divide-y rounded border">
-              {draft.roster.length === 0 && <li className="p-3 text-sm text-gray-500">Nobody has joined yet.</li>}
-              {draft.roster.map((p) => (
-                <li key={p.id} className="flex items-center gap-3 p-3 text-sm">
-                  <span className="h-4 w-4 shrink-0 rounded" style={{ background: p.color }} />
-                  <span className="font-medium">{p.name}</span>
-                  <span className="truncate text-gray-500">@{p.username}</span>
-                  <button
-                    className="ml-auto text-red-600 hover:underline disabled:opacity-50"
-                    disabled={busy}
-                    onClick={() => {
-                      if (!confirm(`Remove player ${p.name}?`)) return;
-                      run(async () => {
-                        await api(`/api/admin/players/${p.id}`, { method: "DELETE" });
-                        return `${p.name} removed.`;
-                      });
-                    }}
-                  >Remove</button>
-                </li>
-              ))}
-            </ul>
-          </section>
+          <AdminPlayers roster={draft.roster} busy={busy} onRemove={(player) => run(async () => {
+            await api(`/api/admin/players/${player.id}`, { method: "DELETE" });
+            return `${player.name} removed.`;
+          })} />
 
           <section className="space-y-2">
             <h2 className="text-lg font-semibold">Start draft</h2>

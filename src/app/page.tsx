@@ -1,38 +1,13 @@
 "use client";
 import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
-import Leaderboard from "@/components/Leaderboard";
 import { PageSkeleton, Placeholder, SeasonSkeleton } from "@/components/Skeletons";
-import StandingsSection from "@/components/StandingsSection";
 import DraftBoard, { useDraftFeed, type DraftState } from "@/components/DraftBoard";
 import GameRules from "@/components/GameRules";
 import PickReveal from "@/components/PickReveal";
-import ShortPanel from "@/components/ShortPanel";
-import SeasonPanels from "@/components/SeasonPanels";
-import {
-  formatEuropeanDate,
-  formatEuropeanDateTime,
-  formatEuropeanTime,
-} from "@/lib/dateFormat";
-
-type Standings = {
-  race: {
-    name: string;
-    currency: string;
-    startingCapital: number;
-    status: string;
-    startedAt: string | null;
-    endAt: string | null;
-    finishedAt: string | null;
-    daysRemaining: number | null;
-    pricesAsOf: string | null;
-    priceRefreshSeconds: number;
-  };
-  players: Parameters<typeof Leaderboard>[0]["players"];
-  history: Record<string, number | string>[];
-  weekly: Parameters<typeof SeasonPanels>[0]["weekly"];
-  awards: Parameters<typeof SeasonPanels>[0]["awards"];
-};
+import ProfilePanel from "@/components/ProfilePanel";
+import SeasonView, { type Standings } from "@/components/SeasonView";
+import { formatEuropeanDate, formatEuropeanDateTime } from "@/lib/dateFormat";
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { cache: "no-store" });
@@ -49,10 +24,6 @@ export default function Home() {
   const [refreshingPrices, setRefreshingPrices] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [strategy, setStrategy] = useState("");
-  const [profileError, setProfileError] = useState("");
-  const [profileNotice, setProfileNotice] = useState("");
-  const [savingProfile, setSavingProfile] = useState(false);
   const [revealPick, setRevealPick] = useState<DraftState["picks"][number] | null>(null);
   const dismissReveal = useCallback(() => setRevealPick(null), []);
 
@@ -187,29 +158,6 @@ export default function Home() {
     await loadDraft();
   }
 
-  async function saveStrategy(e: React.FormEvent) {
-    e.preventDefault();
-    setSavingProfile(true);
-    setProfileError("");
-    setProfileNotice("");
-    try {
-      const response = await fetch("/api/player/profile", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ strategy }),
-      });
-      const body = await response.json().catch(() => null) as { error?: string } | null;
-      if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`);
-      await loadDraft();
-      setStrategy(strategy.trim());
-      setProfileNotice("Strategy saved.");
-    } catch (cause) {
-      setProfileError((cause as Error).message);
-    } finally {
-      setSavingProfile(false);
-    }
-  }
-
   if (error) return <main className="p-8">Failed to load: {error}</main>;
   if (!draft) return <div className="contents" ref={loadOnMount}><PageSkeleton /></div>;
 
@@ -262,12 +210,7 @@ export default function Home() {
               <span className="hidden text-gray-500 sm:inline">logged in as {me?.name ?? me?.username ?? "player"}</span>
               <button
                 type="button"
-                onClick={() => {
-                  setStrategy(me?.strategy ?? "");
-                  setProfileError("");
-                  setProfileNotice("");
-                  setProfileOpen((open) => !open);
-                }}
+                onClick={() => setProfileOpen((open) => !open)}
                 className="rounded border px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
               >
                 Edit strategy
@@ -285,39 +228,7 @@ export default function Home() {
         </div>
       </header>
 
-      {loggedIn && profileOpen && (
-        <section className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 dark:border-indigo-900 dark:bg-indigo-950/20">
-          <form className="space-y-3" onSubmit={saveStrategy}>
-            <div>
-              <label htmlFor="player-strategy" className="font-semibold">Your strategy</label>
-              <p className="mt-1 text-xs text-gray-500">
-                A short description shown on your player card. It does not affect scoring or limit your picks.
-              </p>
-            </div>
-            <textarea
-              id="player-strategy"
-              value={strategy}
-              onChange={(e) => setStrategy(e.target.value)}
-              maxLength={160}
-              rows={3}
-              placeholder="For example: Long-term growth with a soft spot for semiconductors"
-              className="w-full rounded-lg border border-gray-300 bg-white p-3 text-sm dark:border-gray-700 dark:bg-gray-950"
-              autoFocus
-            />
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                disabled={savingProfile}
-                className="rounded bg-gray-800 px-3 py-2 text-sm font-semibold text-white hover:bg-gray-700 disabled:opacity-50"
-              >
-                {savingProfile ? "Saving…" : "Save strategy"}
-              </button>
-              <span className="text-xs text-gray-500">{strategy.length}/160</span>
-              {profileError && <span className="text-sm text-red-600">{profileError}</span>}
-              {profileNotice && <span className="text-sm text-green-700 dark:text-green-400">{profileNotice}</span>}
-            </div>
-          </form>
-        </section>
-      )}
+      {me && profileOpen && <ProfilePanel initialStrategy={me.strategy} onSaved={loadDraft} />}
 
       {showInlineRules && (
         <GameRules
@@ -345,50 +256,7 @@ export default function Home() {
       {inSeason && !standings ? (
         <SeasonSkeleton roster={draft.roster} currency={draft.currency} daysRemaining={draft.daysRemaining} matchupWeek={draft.matchupWeek} status={draft.status === "finished" ? "finished" : "running"} />
       ) : inSeason && standings ? (
-        <>
-          <section ref={watchSeason} className="grid gap-3 rounded-2xl bg-gray-900 p-5 text-white tabular-nums shadow-xl sm:grid-cols-[1fr_auto] sm:items-center">
-            <div>
-              <p className="text-sm uppercase tracking-widest text-gray-400">
-                {standings.race.status === "finished" ? "Final standings" : "Race to year-end"}
-              </p>
-              <p className="mt-1 text-2xl font-black">
-                {standings.race.status === "finished"
-                  ? "The market has closed on this race."
-                  : `${standings.race.daysRemaining ?? "—"} days remaining`}
-              </p>
-            </div>
-            <div className="text-left sm:text-right">
-              {standings.race.endAt && <time className="block font-mono text-sm text-gray-300">Ends {formatEuropeanDateTime(standings.race.endAt)}</time>}
-              {standings.race.status === "running" && (
-                <div className="mt-2 flex flex-wrap items-center gap-2 sm:justify-end">
-                  <span className="text-xs text-gray-400">
-                    Quotes {standings.race.pricesAsOf
-                      ? `updated ${formatEuropeanTime(standings.race.pricesAsOf)}`
-                      : "unavailable"}
-                    {" · "}auto every {Math.round(standings.race.priceRefreshSeconds / 60)} min
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void refreshPrices()}
-                    disabled={refreshingPrices}
-                    className="cursor-pointer rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold transition hover:bg-white/20 disabled:opacity-50"
-                  >
-                    {refreshingPrices ? "Refreshing…" : "Refresh prices"}
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
-          <StandingsSection
-            history={standings.history}
-            players={standings.players}
-            startingCapital={standings.race.startingCapital}
-            currency={standings.race.currency}
-            raceStatus={standings.race.status}
-          />
-          <SeasonPanels weekly={standings.weekly} awards={standings.awards} />
-          <ShortPanel draft={draft} />
-        </>
+        <SeasonView standings={standings} draft={draft} refreshing={refreshingPrices} onRefresh={() => void refreshPrices()} rootRef={watchSeason} />
       ) : draft.status === "registration" ? (
         <section className="space-y-3">
           <p className="text-gray-600 dark:text-gray-300">

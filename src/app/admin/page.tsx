@@ -272,7 +272,7 @@ export default function AdminConsole() {
               <button className={btn} disabled={busy || bankTooSmall}>Save settings</button>
             </form>
             <p className="text-xs text-gray-500">
-              Dates use DD/MM/YYYY and 24-hour time in your local timezone. Auto-start waits for everyone to lock an MVP and a short.
+              Date fields follow your browser’s own date format and use your local timezone. Auto-start waits for everyone to lock an MVP and a short.
               Currency is a 3-letter code, e.g. EUR. Pick count locks when the draft starts.
             </p>
           </section>

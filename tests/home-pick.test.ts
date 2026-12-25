@@ -67,6 +67,40 @@ it("gives the lock back as soon as a pick is refused, even while the page cannot
   expect(button("Lock BLUE")!.matches(":disabled")).toBe(false);
 });
 
+it("does not take the lock back when a poll sent during the check arrives after the refusal", async () => {
+  const answer = Promise.withResolvers<Response>();
+  const late = Promise.withResolvers<unknown>();
+  sendPick = () => answer.promise;
+  await act(async () => button("Lock BLUE")!.click());
+  loadDraft = () => late.promise;
+  await advance(2000);
+  loadDraft = () => new Promise(() => {});
+  await act(async () => answer.resolve(Response.json({ error: "BLUE already drafted" }, { status: 409 })));
+  const checking = () => draft(4000, reservePick(clock, { ...clock.turn!, receivedAt: 3000, now: 3000, holdMs: 15_000 }));
+  await act(async () => late.resolve(checking()));
+  expect(container.textContent).not.toContain("Checking ticker…");
+  expect(button("Lock BLUE")!.matches(":disabled")).toBe(false);
+  // The next pick's check shows again.
+  sendPick = () => new Promise(() => {});
+  loadDraft = checking;
+  await act(async () => button("Lock BLUE")!.click());
+  await advance(2000);
+  expect(container.textContent).toContain("Checking ticker…");
+});
+
+it("does not hand a password typed in the profile to the next account in this browser", async () => {
+  await act(async () => button("Profile")!.click());
+  const field = () => container.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), "secret of seat 1");
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  loadDraft = () => ({ ...draft(4000), yourPlayerId: 2, yourTurn: false });
+  await advance(2000);
+  expect(container.textContent).toContain("logged in as Seat 2");
+  expect(field().value).toBe("");
+});
+
 it("lets the player lock again when the server never answers", async () => {
   const giveUp = new AbortController();
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(giveUp.signal);

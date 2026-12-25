@@ -59,8 +59,9 @@ export default function AdminConsole() {
   }, [router]);
 
   const post = useCallback(
-    <T,>(path: string, payload?: unknown) => api<T>(path, {
+    <T,>(path: string, payload?: unknown, signal?: AbortSignal) => api<T>(path, {
       method: "POST",
+      signal,
       ...(payload === undefined ? {} : {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -123,9 +124,10 @@ export default function AdminConsole() {
   const onPick = useCallback(async (symbol: string, turnSeq: number, playerId: number) => {
     const reportError = beginPick();
     try {
-      await post("/api/admin/draft/pick", { symbol, turnSeq, playerId });
+      // Longer than the 15 seconds after which the server refuses the pick.
+      await post("/api/admin/draft/pick", { symbol, turnSeq, playerId }, AbortSignal.timeout(20_000));
     } catch (e) {
-      reportError((e as Error).message);
+      reportError((e as Error).name === "TimeoutError" ? "The server did not answer. Lock it again." : (e as Error).message);
       void load().catch(() => {}); // Not awaited: the turn's clock is running, and the lock is free again.
       return;
     }

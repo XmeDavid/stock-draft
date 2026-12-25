@@ -52,13 +52,14 @@ it.each<[string, ComponentType, Record<string, string>, string, Record<string, s
   expect(push).toHaveBeenCalledExactlyOnceWith(next);
 });
 
-it("keeps what was typed when a login is refused", async () => {
-  await showUnready(Login);
-  await ready(Login);
+it.each([false, true])("keeps what was typed when a login is refused (sent before the page was ready: %s)", async (early) => {
   answer = Response.json({ error: "Wrong username or password" }, { status: 401 });
+  await showUnready(Login);
+  if (!early) await ready(Login);
   type("Username", "seat1");
   type("Password", "typo");
   await act(async () => { send(); });
+  if (early) await ready(Login);
   expect(sent).toHaveLength(1);
   expect(document.body.textContent).toContain("Wrong username or password");
   expect(document.querySelector<HTMLInputElement>('input[placeholder="Username"]')!.value).toBe("seat1");

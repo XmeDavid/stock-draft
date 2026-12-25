@@ -274,7 +274,8 @@ export default function Home() {
         </div>
       </header>
 
-      {me && profileOpen && <ProfilePanel initialStrategy={me.strategy} onSaved={loadDraft} />}
+      {/* Another account in this browser must not find what the last one typed here. */}
+      {me && profileOpen && <ProfilePanel key={me.id} initialStrategy={me.strategy} onSaved={loadDraft} />}
 
       {showInlineRules && (
         <GameRules

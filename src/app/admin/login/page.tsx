@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import EntryForm from "@/components/EntryForm";
 
 export default function AdminLogin() {
   // Read on submit instead of kept in state: React would clear what was typed or filled in before the page was ready.
@@ -20,13 +21,11 @@ export default function AdminLogin() {
   return (
     <main className="mx-auto mt-24 max-w-sm p-4">
       <h1 className="mb-4 text-xl font-bold">Admin login</h1>
-      {/* `action` is only for a form sent before the page was ready: React holds it and sends it then. Otherwise
-          `onSubmit` does, because React empties the fields after an action, also when it failed. */}
-      <form action={submit} onSubmit={(e) => { e.preventDefault(); void submit(); }} className="space-y-3">
+      <EntryForm onSend={submit}>
         <input ref={password} type="password" placeholder="Password" className="w-full rounded border p-2" autoFocus />
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button className="w-full rounded bg-gray-800 p-2 text-white">Log in</button>
-      </form>
+      </EntryForm>
     </main>
   );
 }

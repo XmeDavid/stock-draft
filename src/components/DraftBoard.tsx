@@ -71,11 +71,18 @@ export function receiveDraft(draft: DraftState, previous: DraftState | null = nu
   return { ...draft, clockReceivedAt: receivedAt, localDeadline: Math.min(estimate, prior ?? Infinity) };
 }
 
+/** The same draft without a pick being checked. */
+function withoutCheck(draft: DraftState): DraftState {
+  return draft.clock?.pending ? { ...draft, clock: { ...draft.clock, pending: false, pendingSince: null } } : draft;
+}
+
 export function useDraftFeed() {
   const [draft, setDraft] = useState<DraftState | null>(null);
   const [pickError, setPickError] = useState("");
   const feed = useRef({
     issued: 0, newestViewerRequest: 0, viewerRequestFloor: 0, revision: 0, generation: 0, previous: null as DraftState | null,
+    /** Polls up to this one were sent before the last pick was refused. */
+    refusedAfter: 0,
   });
   const poll = useCallback(async (fetchDraft: () => Promise<DraftState>) => {
     const state = feed.current;
@@ -93,10 +100,12 @@ export function useDraftFeed() {
     const next = receiveDraft(incoming, previous);
     if (!sameTurn(previous, next)) {
       state.generation++;
+      state.refusedAfter = 0;
       setPickError("");
     }
     state.previous = next;
-    setDraft(next);
+    // A slow poll can still show the check that has just ended.
+    setDraft(request <= state.refusedAfter ? withoutCheck(next) : next);
     return { previous, next, revision: ++state.revision };
   }, []);
   const beginPick = useCallback(() => {
@@ -106,7 +115,8 @@ export function useDraftFeed() {
       if (generation !== feed.current.generation) return;
       setPickError(message);
       // The check is over: the player can try again without waiting for the next poll to say so.
-      setDraft(held => held?.clock?.pending ? { ...held, clock: { ...held.clock, pending: false, pendingSince: null } } : held);
+      feed.current.refusedAfter = feed.current.issued;
+      setDraft(held => held && withoutCheck(held));
     };
   }, []);
   return { draft, poll, pickError, beginPick };

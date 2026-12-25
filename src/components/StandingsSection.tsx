@@ -35,7 +35,9 @@ export default function StandingsSection({ history, players, startingCapital, cu
 }) {
   const [openId, setOpenId] = useState<number | null>(null);
   const [hoverId, setHoverId] = useState<number | null>(null);
-  const [range, setRange] = useState<Range>("all");
+  const [chosenRange, setRange] = useState<Range>("all");
+  // A finished race is about the whole season, also for someone who was looking at one day of it.
+  const range = raceStatus === "running" ? chosenRange : "all";
   const [intraday, setIntraday] = useState<IntradayData | null>(null);
   const [rangeError, setRangeError] = useState(false);
   const cacheRef = useRef<RangeCache>(new Map());

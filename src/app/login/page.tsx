@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import EntryForm from "@/components/EntryForm";
 
 export default function Login() {
   // Read on submit instead of kept in state: React would clear what was typed or filled in before the page was ready.
@@ -31,16 +32,14 @@ export default function Login() {
   return (
     <main className="mx-auto mt-24 max-w-sm p-4">
       <h1 className="mb-4 text-xl font-bold">Log in</h1>
-      {/* `action` is only for a form sent before the page was ready: React holds it and sends it then. Otherwise
-          `onSubmit` does, because React empties the fields after an action, also when it failed. */}
-      <form action={submit} onSubmit={(e) => { e.preventDefault(); void submit(); }} className="space-y-3">
+      <EntryForm onSend={submit}>
         <input ref={username} placeholder="Username" autoComplete="username" className="w-full rounded border p-2" autoFocus />
         <input ref={password} type="password" placeholder="Password" autoComplete="current-password" className="w-full rounded border p-2" />
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button disabled={busy} className="w-full rounded bg-gray-800 p-2 text-white disabled:opacity-50">
           {busy ? "Logging in…" : "Log in"}
         </button>
-      </form>
+      </EntryForm>
       <p className="mt-4 text-sm text-gray-500">
         Need an invite? <Link href="/register" className="underline">Register</Link>
         {" · "}

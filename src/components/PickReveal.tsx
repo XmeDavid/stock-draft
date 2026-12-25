@@ -14,6 +14,9 @@ export default function PickReveal({
 }) {
   const attachDialog = useCallback((node: HTMLDivElement | null) => {
     if (!node) return;
+    // Someone may be typing their strategy, so take the focus only when it is free and hand it back after.
+    const before = document.activeElement;
+    if (!before?.matches("input, textarea, select")) node.querySelector("button")?.focus({ preventScroll: true });
     const timer = window.setTimeout(onDone, 3200);
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") onDone();
@@ -22,6 +25,7 @@ export default function PickReveal({
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", closeOnEscape);
+      if (before instanceof HTMLElement && node.contains(document.activeElement)) before.focus({ preventScroll: true });
     };
   }, [onDone]);
 
@@ -42,7 +46,6 @@ export default function PickReveal({
           onClick={onDone}
           className="absolute right-4 top-4 z-10 grid h-9 w-9 place-items-center rounded-full border border-white/20 bg-white/10 text-xl text-white transition hover:bg-white/20"
           aria-label="Close pick reveal"
-          autoFocus
         >
           ×
         </button>
@@ -71,7 +74,7 @@ export default function PickReveal({
           name={pick.name}
           size={112}
           color={player?.color}
-          className="ticker-emblem relative mx-auto mt-6 rounded-3xl text-2xl shadow-lg"
+          className="[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)] ticker-emblem relative mx-auto mt-6 rounded-3xl text-2xl shadow-lg"
         />
         <h2 className="relative mt-5 font-mono text-5xl font-black tracking-tight">{pick.symbol}</h2>
         <p className="relative mt-2 text-gray-300">{pick.name}</p>

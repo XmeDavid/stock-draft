@@ -183,6 +183,19 @@ describe("draft board labels", () => {
     expect(section.indexOf("Seat 2")).toBeLessThan(section.indexOf("Seat 1"));
   });
 
+  it("keeps a player's own locked MVP off the board until the reveal, but not from the admin", () => {
+    const pick = { pickIndex: 0, playerId: 1, symbol: "BLUE", name: "Blue Corp", type: "equity", logoUrl: "/logo.png", isMvp: true };
+    const drafted = { ...draft, status: "drafted", clock: null, currentPlayerId: null, yourTurn: false, picks: [pick] };
+    const board = (state: DraftState, adminMvp = false) => {
+      const html = renderToStaticMarkup(createElement(DraftBoard, { draft: state, onPick: () => {}, adminMvp }));
+      return html.slice(html.indexOf("<table"));
+    };
+    // Identical markup, so no star, colour, title or label can give it away.
+    expect(board(drafted)).toBe(board({ ...drafted, picks: [{ ...pick, isMvp: false }] }));
+    expect(board(drafted, true)).toContain("★");
+    expect(board({ ...drafted, mvpRevealed: true })).toContain("★");
+  });
+
   it("stops asking for an MVP once the choices are revealed", () => {
     const drafted = { ...draft, status: "drafted", clock: null, currentPlayerId: null, yourTurn: false };
     expect(render(drafted)).toContain("Choose your MVP");

@@ -4,7 +4,10 @@ import AssetLogo from "@/components/AssetLogo";
 import StockPicker from "@/components/StockPicker";
 import DraftedPanel from "@/components/DraftedPanel";
 import type { LockShort } from "@/components/ShortPanel";
+import { useSoundSetting, useTurnAlerts, WARNING_MS } from "@/components/useTurnAlerts";
 import type { ClockView } from "@/lib/draftClock";
+import { nextPlayerId, takenPick } from "@/lib/draftTurn";
+import type { IssuerAsset } from "@/lib/issuer";
 
 export type DraftPlayer = { id: number; name: string; username: string; strategy: string; color: string };
 export type DraftPick = {
@@ -115,9 +118,85 @@ function duration(ms: number, used = false) {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function ClockBar({ draft, columns, currentPick, remaining }: {
-  draft: DraftState; columns: DraftPlayer[]; currentPick: number; remaining: number | null;
+function SoundSwitch() {
+  const [on, setOn] = useSoundSetting();
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label="Turn sounds" title={on ? "Mute turn sounds" : "Turn sounds on"}
+      onClick={() => setOn(!on)}
+      className="relative z-10 grid h-10 w-10 shrink-0 place-items-center rounded-full border border-white/25 bg-white/10 hover:bg-white/20">
+      <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" className="fill-current" />
+        {on ? <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" /> : <path d="m16 9.5 5 5m0-5-5 5" />}
+      </svg>
+    </button>
+  );
+}
+
+/** Pins the clock to the top of what is visible: a phone keyboard can push the page up behind the browser's back. */
+function followVisibleTop(node: HTMLElement) {
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const follow = () => {
+    const zoomed = viewport.scale > 1.05;
+    node.style.top = `${8 + (zoomed ? 0 : Math.max(0, viewport.offsetTop))}px`;
+    // With a phone keyboard open, every line the clock gives up is a search result.
+    node.toggleAttribute("data-compact", !zoomed && viewport.height < 430);
+    node.parentElement?.style.setProperty("--clock-room", `${node.offsetHeight + 16}px`);
+  };
+  follow();
+  viewport.addEventListener("resize", follow);
+  viewport.addEventListener("scroll", follow);
+  return () => {
+    viewport.removeEventListener("resize", follow);
+    viewport.removeEventListener("scroll", follow);
+  };
+}
+
+function ClockBar({ draft, currentPick, remaining, yourTurn, warning, sound, onFindPicker }: {
+  draft: DraftState; currentPick: number; remaining: number | null; yourTurn: boolean; warning: boolean; sound: boolean;
+  /** Set while the search box is scrolled out of view. */
+  onFindPicker?: () => void;
 }) {
+  const { clock, roster, currentPlayerId, yourPlayerId } = draft;
+  const nameOf = (id: number | null) => roster.find(player => player.id === id)?.name;
+  const next = nextPlayerId(draft);
+  const youAreNext = sound && next !== null && next === yourPlayerId;
+  return (
+    <section ref={followVisibleTop} aria-label="Draft clock" className={`group sticky top-2 z-40 rounded-2xl bg-gradient-to-br px-4 py-3 text-white data-compact:py-2 shadow-xl transition-colors sm:px-5 sm:py-4 ${
+      warning ? "from-red-700 to-rose-600 shadow-red-950/20"
+        : yourTurn ? "from-indigo-600 to-fuchsia-700 shadow-indigo-950/20"
+        : "from-gray-950 via-indigo-950 to-violet-950 shadow-indigo-950/10"}`}>
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1" aria-live="polite">
+          <p className={`text-[10px] font-bold uppercase tracking-[0.2em] group-data-compact:hidden sm:text-xs ${yourTurn ? "text-white" : "text-indigo-300"}`}>
+            {clock?.paused ? "Draft paused" : warning ? "Hurry up" : "On the clock"}
+          </p>
+          <p className="truncate text-2xl font-black leading-tight max-[359px]:text-xl sm:text-3xl">{yourTurn ? "Your turn" : nameOf(currentPlayerId) ?? "Draft complete"}</p>
+        </div>
+        <p className="text-3xl font-black tabular-nums max-[359px]:text-2xl sm:text-4xl" role="timer" aria-label="Current turn time remaining">
+          {clock?.paused ? "Paused" : remaining === null ? "Untimed" : duration(remaining)}
+        </p>
+        {sound && <SoundSwitch />}
+      </div>
+      <div className={`mt-1 flex min-h-6 items-center justify-between gap-3 text-xs sm:text-sm ${
+        clock?.pending || remaining === 0 || onFindPicker ? "" : "group-data-compact:hidden"} ${yourTurn ? "text-white" : "text-indigo-200"}`}>
+        {clock?.pending ? <p role="status">Checking ticker…</p>
+          : remaining === 0 ? <p role="status">Time&apos;s up</p>
+          : onFindPicker ? (
+            // The whole bar is the target; only the sound switch sits above it.
+            <button type="button" onClick={onFindPicker} className="font-bold underline underline-offset-2 after:absolute after:inset-0 after:rounded-2xl">
+              Go to search ↑
+            </button>
+          ) : <p className="shrink-0 tabular-nums">Pick {currentPick}/{draft.picksPerPlayer} · {draft.perPickAmount.toLocaleString()} {draft.currency}</p>}
+        {next !== null && (youAreNext && !yourTurn
+          ? <p className="shrink-0 rounded-full bg-amber-300 px-2.5 py-0.5 font-bold text-gray-950">You&apos;re next</p>
+          : <p className="min-w-0 truncate">{youAreNext ? "Then you again" : `Next: ${nameOf(next) ?? "—"}${next === currentPlayerId ? " again" : ""}`}</p>)}
+      </div>
+    </section>
+  );
+}
+
+function TimeBanks({ draft, columns, remaining }: { draft: DraftState; columns: DraftPlayer[]; remaining: number | null }) {
   const { clock, currentPlayerId } = draft;
   const turnRemaining = clock?.deadline == null ? null : Math.max(0, clock.deadline - clock.serverNow);
   const elapsed = turnRemaining === null || remaining === null ? 0 : Math.max(0, turnRemaining - remaining);
@@ -150,19 +229,8 @@ function ClockBar({ draft, columns, currentPick, remaining }: {
   }
 
   return (
-    <section aria-label="Draft clock" className="rounded-2xl bg-gradient-to-br from-gray-950 via-indigo-950 to-violet-950 p-5 text-white shadow-xl shadow-indigo-950/10">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.22em] text-indigo-300">{clock?.paused ? "Draft paused" : "On the clock"}</p>
-          <p className="mt-1 text-2xl font-black">{playerById.get(currentPlayerId ?? -1)?.name ?? "Draft complete"}</p>
-          <p className="mt-1 text-sm text-indigo-200">Pick {currentPick}/{draft.picksPerPlayer} · {draft.perPickAmount.toLocaleString()} {draft.currency}</p>
-          {clock?.pending ? <p role="status">Checking ticker…</p> : remaining === 0 && <p role="status">Time&apos;s up</p>}
-        </div>
-        <p className="text-3xl font-black tabular-nums sm:text-4xl" role="timer" aria-label="Current turn time remaining">
-          {clock?.paused ? "Paused" : remaining === null ? "Untimed" : duration(remaining)}
-        </p>
-      </div>
-      <ul aria-label="Main time banks" className="mt-4 flex flex-wrap gap-2">
+    <section aria-label="Time banks" className="rounded-2xl bg-gradient-to-br from-gray-950 via-indigo-950 to-violet-950 p-4 text-white shadow-xl shadow-indigo-950/10 sm:px-5">
+      <ul aria-label="Main time banks" className="flex flex-wrap gap-2">
         {columns.filter(player => banks.get(player.id)?.dropNumber == null).map(player => badge(player.id))}
       </ul>
       {(queue.length > 0 || finished.length > 0) && <div className="mt-4 border-t border-white/15 pt-3">
@@ -205,16 +273,56 @@ export default function DraftBoard({
   for (const pick of [...picks].sort((left, right) => left.pickIndex - right.pickIndex)) byPlayer.get(pick.playerId)?.push(pick);
   const turnSeq = draft.clock?.turnSeq ?? draft.currentPickIndex + 1;
 
+  // An admin may also be a player in this browser, but the admin page only acts for others.
+  const playing = !adminPick && status === "drafting" && draft.yourPlayerId !== null && order.includes(draft.yourPlayerId);
+  const yourTurn = playing && draft.yourTurn;
+  const warning = yourTurn && remaining !== null && remaining <= WARNING_MS;
+  useTurnAlerts({ listening: playing, yourTurn, turnSeq, warning, pending: !!draft.clock?.pending || remaining === 0 });
+
+  // Until the reveal a player's own MVP is sealed too: someone may be looking over their shoulder.
+  const showMvps = draft.mvpRevealed || adminPick || adminMvp;
+
+  const picker = useRef<HTMLFieldSetElement | null>(null);
+  const [pickerHidden, setPickerHidden] = useState(false);
+  const attachPicker = useCallback((node: HTMLFieldSetElement) => {
+    picker.current = node;
+    const watcher = typeof IntersectionObserver === "undefined" ? null
+      : new IntersectionObserver(entries => setPickerHidden(!entries.at(-1)!.isIntersecting), { rootMargin: "-110px 0px 0px" });
+    watcher?.observe(node);
+    return () => { watcher?.disconnect(); picker.current = null; setPickerHidden(false); };
+  }, []);
+  function findPicker() {
+    picker.current?.querySelector("input")?.focus({ preventScroll: true });
+    picker.current?.scrollIntoView({ block: "start" });
+  }
+  function takenBy(listings: IssuerAsset[]) {
+    const taken = takenPick(listings, picks);
+    if (!taken) return null;
+    return playing && taken.playerId === draft.yourPlayerId ? "you" : byId.get(taken.playerId)?.name ?? "another player";
+  }
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 [--clock-room:7rem]">
       {status === "drafted" && (
         <DraftedPanel draft={draft} onChooseMvp={onChooseMvp} onChooseMvpForPlayer={onChooseMvpForPlayer}
           onChooseShort={onChooseShort} mvpError={mvpError} admin={adminMvp} />
       )}
 
       {status === "drafting" && (
-        <ClockBar draft={draft} columns={columns} remaining={remaining} currentPick={(byPlayer.get(draft.currentPlayerId ?? -1)?.length ?? 0) + 1} />
+        <ClockBar draft={draft} remaining={remaining} currentPick={(byPlayer.get(draft.currentPlayerId ?? -1)?.length ?? 0) + 1}
+          yourTurn={yourTurn} warning={warning} sound={playing} onFindPicker={canPick && pickerHidden ? findPicker : undefined} />
       )}
+
+      {canPick && currentPlayer && (
+        <fieldset disabled={draft.clock?.pending || remaining === 0} ref={attachPicker} className="min-w-0 scroll-mt-(--clock-room) disabled:opacity-60">
+          <StockPicker key={turnSeq}
+            label={adminPick ? `Pick for ${currentPlayer?.name}` : "Your pick — find an asset"}
+            onConfirm={symbol => onPick(symbol, turnSeq, currentPlayer.id)} error={pickError} takenBy={takenBy} />
+        </fieldset>
+      )}
+      {!canPick && pickError && <p className="text-sm text-red-700 dark:text-red-400">{pickError}</p>}
+
+      {status === "drafting" && <TimeBanks draft={draft} columns={columns} remaining={remaining} />}
 
       <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900/80">
         <table className="w-full min-w-max border-collapse text-sm">
@@ -246,10 +354,10 @@ export default function DraftBoard({
                       }`}>
                       {pick ? (
                         <div className="flex items-center gap-2.5">
-                          <AssetLogo src={pick.logoUrl} symbol={pick.symbol} name={pick.name} size={36} color={p.color} />
+                          <AssetLogo src={pick.logoUrl} symbol={pick.symbol} name={pick.name} size={36} color={p.color} className="[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)]" />
                           <span className="min-w-0">
                             <span className="block font-mono font-semibold">
-                              {pick.isMvp && <span className="mr-1 text-amber-500" title="MVP pick">★</span>}
+                              {showMvps && pick.isMvp && <span className="mr-1 text-amber-500" title="MVP pick">★</span>}
                               {pick.symbol}
                             </span>
                             <span className="block max-w-36 truncate text-xs text-gray-500">{pick.name}</span>
@@ -266,16 +374,6 @@ export default function DraftBoard({
           </tbody>
         </table>
       </div>
-
-      {canPick && currentPlayer && (
-        <fieldset disabled={draft.clock?.pending || remaining === 0} className="min-w-0 disabled:opacity-60">
-          <StockPicker key={turnSeq}
-            label={adminPick ? `Pick for ${currentPlayer?.name}` : "Your pick — find an asset"}
-            onConfirm={symbol => onPick(symbol, turnSeq, currentPlayer.id)} error={pickError} />
-        </fieldset>
-      )}
-      {!canPick && pickError && <p className="text-sm text-red-600">{pickError}</p>}
-
     </div>
   );
 }

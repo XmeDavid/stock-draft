@@ -1,6 +1,8 @@
 "use client";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
 import AssetLogo from "@/components/AssetLogo";
+import type { IssuerAsset } from "@/lib/issuer";
+import { logoUrlForSymbol } from "@/lib/logos";
 
 type SearchResult = {
   symbol: string;
@@ -13,35 +15,88 @@ type SearchResult = {
 
 type Listing = Omit<SearchResult, "alternatives">;
 
-type Quote = {
+type Quote = Partial<Listing> & {
   price: number;
   currency: string;
 };
+
+type Option =
+  | { kind: "listing"; key: string; listing: Listing; takenBy: string | null; nested: boolean }
+  | { kind: "more"; key: string; symbol: string; count: number; open: boolean }
+  | { kind: "ticker"; key: string; symbol: string; takenBy: string | null };
+
+type Search = { state: "idle" | "loading" | "done" | "failed"; results: SearchResult[] };
+
+const IDLE: Search = { state: "idle", results: [] };
+const TICKER = /^[A-Z0-9][A-Z0-9.\-=&]{0,19}$/;
+const MIN_LIST = 160;
+const MAX_LIST = 416;
+
+const nobody = () => null;
 
 export default function StockPicker({
   onConfirm,
   label,
   error,
+  takenBy = nobody,
 }: {
   onConfirm: (symbol: string) => void | Promise<void>;
   label?: string;
   error?: string;
+  /** Who already drafted this company, given its known listings; null when it is free. */
+  takenBy?: (listings: IssuerAsset[]) => string | null;
 }) {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
+  const [search, setSearch] = useState<Search>(IDLE);
+  const [closed, setClosed] = useState(false);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [selected, setSelected] = useState<(Listing & { quote?: Quote }) | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [quoting, setQuoting] = useState(false);
   const [message, setMessage] = useState("");
   const [locking, setLocking] = useState(false);
   // The lock error from the parent belongs to the symbol we tried to lock, not to a newer selection.
   const [attempted, setAttempted] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(null);
 
+  const id = useId();
   const lookup = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
+  const form = useRef<HTMLFormElement | null>(null);
+  const list = useRef<HTMLDivElement | null>(null);
+  const lockButton = useRef<HTMLButtonElement | null>(null);
+
   const attachInput = useCallback((node: HTMLInputElement) => {
     input.current = node;
+    // Ready to type when the turn starts, without scrolling and without pulling someone out of another field.
+    if (!document.activeElement?.matches("input, textarea, select")) node.focus({ preventScroll: true });
     return () => { lookup.current?.abort(); input.current = null; };
+  }, []);
+
+  /** Choosing leads straight to the lock button, which also closes a phone keyboard. */
+  const attachLock = useCallback((node: HTMLButtonElement) => {
+    lockButton.current = node;
+    node.focus({ preventScroll: true });
+    return () => { lockButton.current = null; };
+  }, []);
+
+  /** Keeps the results between the search box and the phone keyboard, scrolling only when they would not fit. */
+  const attachList = useCallback((node: HTMLDivElement) => {
+    list.current = node;
+    const viewport = window.visualViewport;
+    const room = () => (viewport ? viewport.offsetTop + viewport.height : window.innerHeight) - node.getBoundingClientRect().top - 8;
+    const resize = () => { node.style.maxHeight = `${Math.max(MIN_LIST, Math.min(MAX_LIST, room()))}px`; };
+    const fit = () => {
+      if (room() < 240) form.current?.scrollIntoView({ block: "start" });
+      resize();
+    };
+    fit();
+    viewport?.addEventListener("resize", fit);
+    window.addEventListener("scroll", resize, { passive: true });
+    return () => {
+      viewport?.removeEventListener("resize", fit);
+      window.removeEventListener("scroll", resize);
+      list.current = null;
+    };
   }, []);
 
   function edit(value: string) {
@@ -49,27 +104,29 @@ export default function StockPicker({
     setQuery(value);
     setSelected(null);
     setAttempted(null);
-    setResults([]);
+    setSearch(IDLE);
+    setClosed(false);
+    setHighlighted(null);
     setExpanded(null);
     setMessage("");
-    setLoading(false);
+    setQuoting(false);
     const trimmed = value.trim();
-    if (trimmed.length < 2) return;
+    if (!trimmed) return;
     const controller = new AbortController();
     lookup.current = controller;
+    if (trimmed.length > 1) setSearch({ state: "loading", results: [] });
     const timer = window.setTimeout(async () => {
-      setLoading(true);
+      // The search needs two letters, but one-letter tickers exist: offer those directly.
+      if (trimmed.length < 2) return setSearch({ state: "done", results: [] });
       try {
         const response = await fetch(`/api/assets/search?q=${encodeURIComponent(trimmed)}`, {
           signal: controller.signal,
         });
-        const body = await response.json() as { error?: string; results: SearchResult[] };
-        if (!response.ok) throw new Error(body.error ?? "Search failed");
-        if (!controller.signal.aborted) setResults(body.results);
-      } catch (cause) {
-        if (!controller.signal.aborted) setMessage((cause as Error).message);
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        const body = await response.json() as { results: SearchResult[] };
+        if (!response.ok) throw new Error("Search failed");
+        if (!controller.signal.aborted) setSearch({ state: "done", results: body.results });
+      } catch {
+        if (!controller.signal.aborted) setSearch({ state: "failed", results: [] });
       }
     }, 250);
     controller.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
@@ -80,12 +137,11 @@ export default function StockPicker({
     const controller = new AbortController();
     lookup.current = controller;
     setQuery(result.symbol);
-    setResults([]);
+    setSearch(IDLE);
     setSelected(result);
     setAttempted(null);
-    setLoading(true);
+    setQuoting(true);
     setMessage("");
-    input.current?.focus();
     try {
       const response = await fetch(`/api/assets/preview?symbol=${encodeURIComponent(result.symbol)}`, { signal: controller.signal });
       if (!response.ok) throw new Error("Quote unavailable");
@@ -94,115 +150,242 @@ export default function StockPicker({
     } catch {
       if (!controller.signal.aborted) setMessage("Quote unavailable. You can still lock this ticker.");
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) setQuoting(false);
     }
   }
 
-  const symbol = query.trim().toUpperCase();
-  async function lockPick() {
-    if (!symbol || locking) return;
-    setLocking(true);
-    setAttempted(symbol);
-    try { await onConfirm(symbol); } finally { setLocking(false); }
+  const typed = query.trim().toUpperCase();
+  const options: Option[] = [];
+  for (const result of search.results) {
+    const { alternatives, ...listing } = result;
+    // A group is one company, so one drafted listing takes all of them.
+    const taken = takenBy([listing, ...alternatives]);
+    options.push({ kind: "listing", key: `${listing.symbol}-${listing.exchange}`, listing, takenBy: taken, nested: false });
+    if (taken !== null || alternatives.length === 0) continue;
+    const open = expanded === listing.symbol;
+    options.push({ kind: "more", key: `more-${listing.symbol}`, symbol: listing.symbol, count: alternatives.length, open });
+    if (open) for (const other of alternatives) {
+      options.push({ kind: "listing", key: `${other.symbol}-${other.exchange}`, listing: other, takenBy: null, nested: true });
+    }
+  }
+  const settled = search.state === "done" || search.state === "failed";
+  const listed = search.results.some(result => [result, ...result.alternatives].some(listing => listing.symbol === typed));
+  // Also offer it next to results that miss an exact exchange ticker such as SAP.DE.
+  if (settled && TICKER.test(typed) && !listed && (search.results.length === 0 || /[.\-=]/.test(typed))) {
+    options.push({ kind: "ticker", key: "ticker", symbol: typed, takenBy: takenBy([{ symbol: typed, name: typed, type: "" }]) });
+  }
+  const choosable = options.filter(option => option.kind === "more" || option.takenBy === null);
+  // When the best match is taken, nothing is preselected: a quick double Enter must not draft the runner-up.
+  const active = choosable.find(option => option.key === highlighted) ?? (options[0] === choosable[0] ? options[0] : undefined);
+  const open = search.state !== "idle" && !closed;
+  const optionId = (option: Option) => `${id}-${options.findIndex(other => other.key === option.key)}`;
+
+  function pick(option: Option) {
+    if (option.kind === "more") {
+      setHighlighted(option.key);
+      setExpanded(option.open ? null : option.symbol);
+      return;
+    }
+    if (option.takenBy !== null) return;
+    void choose(option.kind === "listing" ? option.listing
+      : { symbol: option.symbol, name: "", type: "", exchange: "", logoUrl: logoUrlForSymbol(option.symbol) });
   }
 
-  const shownError = attempted === symbol ? error : "";
+  function move(step: number) {
+    if (choosable.length === 0) return;
+    const from = active ? choosable.indexOf(active) : step > 0 ? -1 : 0;
+    const next = choosable[(from + step + choosable.length) % choosable.length];
+    setHighlighted(next.key);
+    // Scroll the list only, never the page.
+    const box = list.current;
+    const row = document.getElementById(optionId(next));
+    if (!box || !row) return;
+    if (next === choosable[0]) box.scrollTop = 0;
+    else if (row.offsetTop < box.scrollTop) box.scrollTop = row.offsetTop - 4;
+    else if (row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight) {
+      box.scrollTop = row.offsetTop + row.offsetHeight - box.clientHeight + 4;
+    }
+  }
+
+  function onInputKey(event: KeyboardEvent) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (search.state === "idle") return;
+      event.preventDefault();
+      if (closed) setClosed(false);
+      else move(event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "Escape" && open) {
+      setClosed(true);
+    }
+  }
+
+  function startOver() {
+    edit("");
+    input.current?.focus({ preventScroll: true });
+  }
+
+  async function lockPick() {
+    if (!selected || locking) return;
+    setLocking(true);
+    setAttempted(selected.symbol);
+    try { await onConfirm(selected.symbol); } finally {
+      setLocking(false);
+      // Disabling the button dropped the focus; give it back if the pick was refused.
+      window.requestAnimationFrame(() => {
+        if (document.activeElement === document.body) lockButton.current?.focus({ preventScroll: true });
+      });
+    }
+  }
+
+  const { quote } = selected ?? {};
+  const name = selected?.name || quote?.name || "";
+  const type = selected?.type || quote?.type || "";
+  // The server judges the company by the name in the quote, which can differ from the search result.
+  const selectedTakenBy = selected && takenBy([selected, { symbol: selected.symbol, name: quote?.name ?? name, type: quote?.type ?? type }]);
+  const shownError = selected && attempted === selected.symbol ? error : "";
+  const loading = search.state === "loading" || quoting;
+  const freeCount = choosable.filter(option => option.kind === "listing").length;
 
   return (
-    <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-900">
-      {label && <p className="mb-3 text-sm font-bold text-gray-700 dark:text-gray-200">{label}</p>}
+    <section className="rounded-2xl border border-gray-200 bg-white p-3 shadow-sm sm:p-4 dark:border-gray-700 dark:bg-gray-900">
+      {label && <label htmlFor={`${id}-input`} className="mb-2 block text-sm font-bold text-gray-700 sm:mb-3 dark:text-gray-200">{label}</label>}
       <div className="relative">
-        <form onSubmit={event => { event.preventDefault(); void lockPick(); }} className="flex items-center gap-3 rounded-xl border border-gray-300 bg-gray-50 px-4 py-3 transition focus-within:border-indigo-500 focus-within:ring-4 focus-within:ring-indigo-500/10 dark:border-gray-700 dark:bg-gray-950">
+        {/* The scroll margin leaves room for the sticky clock. */}
+        <form ref={form} onSubmit={event => {
+          event.preventDefault();
+          if (open && active) pick(active);
+          else if (selected) lockButton.current?.focus({ preventScroll: true });
+        }} className="flex scroll-mt-(--clock-room) items-center gap-2 rounded-xl border border-gray-300 bg-gray-50 pl-4 pr-2 transition focus-within:border-indigo-500 focus-within:ring-4 focus-within:ring-indigo-500/10 dark:border-gray-700 dark:bg-gray-950">
           <span aria-hidden="true" className="text-gray-400">⌕</span>
           <input
+            id={`${id}-input`}
             ref={attachInput}
             value={query}
             onChange={event => edit(event.target.value)}
+            onKeyDown={onInputKey}
+            onFocus={event => { if (selected) event.currentTarget.select(); }}
             placeholder="Search company or ticker…"
-            className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-gray-400"
-            autoFocus
+            aria-label={label ? undefined : "Search company or ticker"}
+            className="min-w-0 flex-1 bg-transparent py-3 text-base outline-none placeholder:text-gray-400"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={`${id}-list`}
+            aria-activedescendant={open && active ? optionId(active) : undefined}
             autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="search"
           />
           {loading && <span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-indigo-500" aria-label="Searching" />}
-          <button type="submit" disabled={!symbol || locking}
-            className="max-w-[45%] truncate rounded-xl bg-indigo-600 px-4 py-2 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
-            {locking ? "Locking…" : symbol ? `Lock ${symbol}` : "Lock"}
-          </button>
+          {query && (
+            <button type="button" onClick={startOver} aria-label="Clear search"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-xl text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-800">
+              ×
+            </button>
+          )}
         </form>
 
-        {results.length > 0 && (
-          <div className="absolute z-30 mt-2 max-h-80 w-full overflow-y-auto rounded-xl border border-gray-200 bg-white p-1 shadow-2xl dark:border-gray-700 dark:bg-gray-900">
-            {results.map((result) => (
-              <div key={`${result.symbol}-${result.exchange}`}>
-                <button
-                  type="button"
-                  onClick={() => void choose(result)}
-                  className="flex w-full items-center gap-3 rounded-lg p-2.5 text-left transition hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
-                >
-                  <AssetLogo src={result.logoUrl} symbol={result.symbol} name={result.name} size={40} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold">{result.name}</span>
-                    <span className="block text-xs text-gray-500">{result.symbol} · {result.exchange || result.type}</span>
-                  </span>
-                  <span className="rounded-full bg-gray-100 px-2 py-1 text-[10px] font-semibold uppercase text-gray-500 dark:bg-gray-800">
-                    {result.type}
-                  </span>
-                </button>
-                {result.alternatives.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      aria-expanded={expanded === result.symbol}
-                      onClick={() => setExpanded((current) => current === result.symbol ? null : result.symbol)}
-                      className="ml-14 mb-1 rounded-md px-2 py-1 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
-                    >
-                      {result.alternatives.length} other {result.alternatives.length === 1 ? "listing" : "listings"}
-                      <span aria-hidden="true"> {expanded === result.symbol ? "▴" : "▾"}</span>
-                    </button>
-                    {expanded === result.symbol && result.alternatives.map((listing) => (
-                      <button
-                        key={`${listing.symbol}-${listing.exchange}`}
-                        type="button"
-                        onClick={() => void choose(listing)}
-                        className="ml-10 flex w-[calc(100%_-_2.5rem)] items-center gap-3 rounded-lg border-l-2 border-indigo-100 p-2 text-left transition hover:bg-indigo-50 dark:border-indigo-900 dark:hover:bg-indigo-950/40"
-                      >
-                        <AssetLogo src={listing.logoUrl} symbol={listing.symbol} name={listing.name} size={32} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-semibold">{listing.name}</span>
-                          <span className="block text-xs text-gray-500">{listing.symbol} · {listing.exchange || listing.type}</span>
+        {open && (
+          <div ref={attachList} className="absolute z-30 mt-2 w-full overflow-y-auto overscroll-contain rounded-xl border border-gray-200 bg-white p-1 shadow-2xl dark:border-gray-700 dark:bg-gray-900">
+            <p aria-live="polite" className={freeCount > 0 ? "sr-only" : "px-3 py-2.5 text-sm text-gray-600 dark:text-gray-300"}>
+              {search.state === "loading" ? "Searching…"
+                : search.state === "failed" ? "Search is not working right now. You can still use an exact ticker."
+                : freeCount > 0 ? `${freeCount} ${freeCount === 1 ? "result" : "results"}`
+                : search.results.length > 0 ? "Everything found is already drafted."
+                : typed.length < 2 ? "Keep typing to search."
+                : `Nothing found for “${query.trim()}”. Try the company name or its exact ticker.`}
+            </p>
+            <div role="listbox" id={`${id}-list`} aria-label="Search results">
+              {options.map(option => {
+                const taken = option.kind === "more" ? null : option.takenBy;
+                return (
+                  <button
+                    key={option.key}
+                    id={optionId(option)}
+                    type="button"
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={option === active}
+                    aria-disabled={taken !== null}
+                    // Keep the focus, and with it the phone keyboard, in the search box.
+                    onMouseDown={event => event.preventDefault()}
+                    onPointerMove={() => { if (taken === null && option !== active) setHighlighted(option.key); }}
+                    onClick={() => pick(option)}
+                    className={`flex w-full items-center gap-3 rounded-lg text-left ${option.kind === "more" ? "min-h-10 py-1 pl-15 pr-2"
+                      : option.kind === "listing" && option.nested ? "py-2 pl-8 pr-2" : "p-2 sm:p-2.5"} ${taken !== null ? "cursor-not-allowed"
+                      : option === active ? "bg-indigo-100 dark:bg-indigo-900/60" : ""}`}
+                  >
+                    {option.kind === "more" ? (
+                      <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                        {option.open ? "Hide" : "Show"} {option.count} other {option.count === 1 ? "listing" : "listings"}
+                        <span aria-hidden="true"> {option.open ? "▴" : "▾"}</span>
+                      </span>
+                    ) : option.kind === "ticker" ? (
+                      <span className="min-w-0 flex-1 py-1">
+                        <span className="block truncate font-semibold">Use ticker {option.symbol}</span>
+                        <span className="block text-xs text-gray-500 dark:text-gray-400">You can check it before you lock</span>
+                      </span>
+                    ) : (
+                      <>
+                        <span className={taken !== null ? "opacity-40 grayscale" : ""}>
+                          <AssetLogo src={option.listing.logoUrl} symbol={option.listing.symbol} name={option.listing.name} size={option.nested ? 32 : 40} className="[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)]" />
                         </span>
-                      </button>
-                    ))}
-                  </>
-                )}
-              </div>
-            ))}
+                        <span className={`min-w-0 flex-1 ${taken !== null ? "text-gray-500 dark:text-gray-400" : ""}`}>
+                          <span className={`block truncate font-semibold ${option.nested ? "text-sm" : ""}`}>{option.listing.name}</span>
+                          <span className="block truncate text-xs text-gray-500 dark:text-gray-400">{option.listing.symbol} · {option.listing.exchange || option.listing.type}</span>
+                        </span>
+                      </>
+                    )}
+                    {taken !== null ? (
+                      <span className="max-w-[45%] shrink-0 truncate rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                        Taken by {taken}
+                      </span>
+                    ) : option.kind === "listing" && !option.nested && (
+                      <span className="hidden rounded-full bg-gray-100 px-2 py-1 text-[10px] font-semibold uppercase text-gray-600 sm:inline dark:bg-gray-800 dark:text-gray-300">
+                        {option.listing.type}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
       {selected && (
-        <div className="mt-4 flex flex-wrap items-center gap-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-900 dark:bg-indigo-950/30">
-          <AssetLogo src={selected.logoUrl} symbol={selected.symbol} name={selected.name} size={64} />
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 sm:gap-4 sm:p-4 dark:border-indigo-900 dark:bg-indigo-950/30"
+          onKeyDown={event => { if (event.key === "Escape") startOver(); }}>
+          <AssetLogo key={selected.symbol} src={quote?.logoUrl ?? selected.logoUrl} symbol={selected.symbol} name={name || selected.symbol} size={52} className="[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)]" />
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2">
               <strong className="font-mono text-lg">{selected.symbol}</strong>
-              <span className="rounded-full bg-white px-2 py-0.5 text-xs uppercase text-gray-500 dark:bg-gray-900">{selected.type}</span>
+              {type && <span className="rounded-full bg-white px-2 py-0.5 text-xs uppercase text-gray-600 dark:bg-gray-900 dark:text-gray-300">{type}</span>}
             </div>
-            <p className="truncate font-semibold">{selected.name}</p>
-            <p className="text-sm text-gray-500">{selected.exchange || "Yahoo Finance"}{selected.quote && ` · ${selected.quote.currency}`}</p>
+            <p className="truncate font-semibold">{name || (quoting ? "Looking it up…" : "Unknown company")}</p>
+            <p className="truncate text-sm text-gray-600 tabular-nums dark:text-gray-400">
+              {selected.exchange || quote?.exchange || "Yahoo Finance"}
+              {quote ? ` · ${quote.price.toLocaleString(undefined, { maximumFractionDigits: 4 })} ${quote.currency}` : quoting ? " · Getting the price…" : ""}
+            </p>
           </div>
-          {selected.quote && <div className="text-right">
-            <p className="font-mono text-xl font-black">{selected.quote.price.toLocaleString(undefined, { maximumFractionDigits: 4 })}</p>
-            <p className="text-xs text-gray-500">Current quote</p>
-          </div>}
+          <button type="button" ref={attachLock} disabled={locking || selectedTakenBy !== null}
+            // A held Enter or the second half of a double-click chose the asset; neither may lock it.
+            onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
+            onClick={event => { if (event.detail < 2) void lockPick(); }}
+            className="min-h-12 w-full truncate rounded-xl bg-indigo-600 px-6 py-2 text-lg font-bold text-white outline-offset-2 hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:opacity-50 sm:w-auto sm:max-w-64">
+            {locking ? "Locking…" : `Lock ${selected.symbol}`}
+          </button>
         </div>
       )}
 
-      {(message || shownError) && <p className="mt-3 text-sm text-red-600">{shownError || message}</p>}
-      {!selected && !message && query.length < 2 && (
-        <p className="mt-2 text-xs text-gray-500">Search by company name or Yahoo Finance ticker.</p>
-      )}
+      <div role="alert">
+        {(shownError || selectedTakenBy || message) && (
+          <p className="mt-3 text-sm text-red-700 dark:text-red-400">
+            {shownError || (selectedTakenBy ? `Already taken by ${selectedTakenBy}. Choose another company.` : message)}
+          </p>
+        )}
+      </div>
     </section>
   );
 }

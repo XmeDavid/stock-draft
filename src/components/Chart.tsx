@@ -2,6 +2,7 @@
 import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { formatChartDate, formatIntradayLabel } from "@/lib/dateFormat";
 import ChartTooltipCard from "@/components/ChartTooltipCard";
+import { playerDashes, swatchStyle } from "@/lib/palette";
 
 type ChartPlayer = { id: number; name: string; color: string };
 export type ChartTimeRange = "1d" | "1w" | null;
@@ -56,6 +57,7 @@ export default function Chart({ history, players, startingCapital, highlightId =
   const formatLabel = timeRange
     ? (value: unknown) => formatIntradayLabel(value, timeRange)
     : formatChartDate;
+  const dashes = playerDashes(players);
   return (
     <div>
       <div className="h-[360px] w-full" onMouseLeave={() => onHighlight?.(null)}>
@@ -112,6 +114,7 @@ export default function Chart({ history, players, startingCapital, highlightId =
                   dataKey={String(p.id)}
                   name={p.name}
                   stroke={p.color}
+                  strokeDasharray={dashes.get(p.id)}
                   strokeWidth={highlightId === p.id ? 3 : 2}
                   strokeOpacity={dimmed ? 0.2 : 1}
                   dot={false}
@@ -159,7 +162,7 @@ export default function Chart({ history, players, startingCapital, highlightId =
               }`}
               style={active ? { background: `${p.color}33` } : undefined}
             >
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.color }} />
+              <span className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/20" style={swatchStyle({ color: p.color, dash: dashes.get(p.id) })} />
               {p.name}
             </button>
           );

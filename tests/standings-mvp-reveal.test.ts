@@ -202,8 +202,11 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
       Object.assign(mocks, { status: "running", shorts: 0, graceLockedMvp: true });
       const body = await (await GET(new NextRequest("http://localhost/api/standings?refresh=1"))).json() as Body;
       // Each player's history moved to its own endpoint; put back, every byte must be the same.
-      const raw = JSON.stringify({ ...body, players: await Promise.all(body.players.map(async (player) =>
+      const response = JSON.stringify({ ...body, players: await Promise.all(body.players.map(async (player) =>
         ({ ...player, profileHistory: await profile(player.id) }))) });
+      // The day's change came later than master; everything else must still match it byte for byte.
+      const raw = response.replace(/"todayChange":null,"todayPct":null,"lastSession":null,/g, "");
+      expect(raw).not.toBe(response);
       expect(createHash("sha256").update(raw).digest("hex")).toBe("56c970b168231dac1790407fd9690d6ae2f7b968a3acae7aeb076dbccbc3be7a");
     } finally {
       vi.useRealTimers();

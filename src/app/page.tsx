@@ -228,7 +228,8 @@ export default function Home() {
                   : "Draft complete"}
           </p>
         </div>
-        <div className="flex items-center gap-3 text-sm">
+        {/* One line on most phones; the smallest wrap whole buttons, not their words. */}
+        <div className="flex flex-wrap items-center gap-2 text-sm whitespace-nowrap sm:gap-3">
           {showInlineRules ? (
             <button
               type="button"
@@ -238,7 +239,7 @@ export default function Home() {
                   document.getElementById("rules")?.scrollIntoView({ behavior: "smooth", block: "start" });
                 });
               }}
-              className="cursor-pointer rounded border px-3 py-2 font-semibold hover:bg-gray-50 dark:hover:bg-gray-800"
+              className="cursor-pointer rounded border px-2 py-2 font-semibold hover:bg-gray-50 dark:hover:bg-gray-800 sm:px-3"
             >
               How to play
             </button>
@@ -249,23 +250,23 @@ export default function Home() {
           )}
           {loggedIn ? (
             <>
-              <span className="hidden text-gray-500 sm:inline">logged in as {me?.name ?? me?.username ?? "player"}</span>
+              <span className="hidden max-w-60 truncate text-gray-500 sm:inline-block">logged in as {me?.name ?? me?.username ?? "player"}</span>
               <button
                 type="button"
                 onClick={() => setProfileOpen((open) => !open)}
-                className="rounded border px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
+                className="rounded border px-2 py-2 hover:bg-gray-50 dark:hover:bg-gray-800 sm:px-3"
               >
-                Your profile
+                Profile
               </button>
-              <button onClick={logout} className="rounded border px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800">Log out</button>
+              <button onClick={logout} className="rounded border px-2 py-2 hover:bg-gray-50 dark:hover:bg-gray-800 sm:px-3">Log out</button>
             </>
           ) : draft.status === "registration" ? (
-            <a href="/register" className="rounded bg-gray-800 px-3 py-2 text-white hover:bg-gray-700">Register</a>
+            <a href="/register" className="rounded bg-gray-800 px-2 py-2 text-white hover:bg-gray-700 sm:px-3">Register</a>
           ) : (
-            <a href="/login" className="rounded bg-gray-800 px-3 py-2 text-white hover:bg-gray-700">Log in</a>
+            <a href="/login" className="rounded bg-gray-800 px-2 py-2 text-white hover:bg-gray-700 sm:px-3">Log in</a>
           )}
           {inSeason && (
-            <a href="/api/export" className="rounded bg-gray-800 px-3 py-2 text-white hover:bg-gray-700">Export .xlsx</a>
+            <a href="/api/export" className="rounded bg-gray-800 px-2 py-2 text-white hover:bg-gray-700 sm:px-3">Export .xlsx</a>
           )}
         </div>
       </header>

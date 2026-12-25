@@ -99,7 +99,7 @@ function TemporaryPassword({ name, password, onDismiss }: { name: string; passwo
         ))}
       </code>
       <p>
-        Pass it on to {name} and ask them to change it under “Your profile” after logging in. All lowercase, no spaces.
+        Pass it on to {name} and ask them to change it under “Profile” after logging in. All lowercase, no spaces.
         It is shown only this once.
       </p>
       <div className="flex flex-wrap items-center gap-2">

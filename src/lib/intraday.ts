@@ -1,8 +1,8 @@
 import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
 import { readActionLogOrReport } from "@/lib/applyCorporateActions";
-import { historicalAssetIds, lastKnownPriceFor, splitsFromChart, unappliedSplits, type SnapshotHistory, type YahooSplit } from "@/lib/corporateActions";
+import { historicalAssetIds, lastKnownPriceFor, splitsFromChart, tickerKey, unappliedSplits, type SnapshotHistory, type YahooSplit } from "@/lib/corporateActions";
 import { readQuoteCache, shareFlight, writeQuoteCache } from "@/lib/quoteCache";
-import { eachInParallel, fetchOptions, sourceKey, type PriceAsset } from "@/lib/prices";
+import { eachInParallel, fetchOptions, QuotedSymbolMismatchError, sourceKey, type PriceAsset } from "@/lib/prices";
 import { getRace } from "@/lib/race";
 import { positionValue } from "@/lib/valuation";
 
@@ -78,9 +78,12 @@ async function yahooIntradaySeries(ticker: string, range: IntradayRange): Promis
   const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${path}?${params}&events=split`, fetchOptions());
   if (!res.ok) throw new Error(`yahoo ${ticker}: HTTP ${res.status}`);
   const data = await res.json() as {
-    chart?: { result?: Array<{ timestamp?: number[]; indicators?: { quote?: Array<{ close?: (number | null)[] }> } }> };
+    chart?: { result?: Array<{ meta?: { symbol?: string }; timestamp?: number[]; indicators?: { quote?: Array<{ close?: (number | null)[] }> } }> };
   };
   const result = data.chart?.result?.[0];
+  // A retired ticker can answer with its acquirer's series. The standings refuse that price too.
+  const quoted = result?.meta?.symbol;
+  if (quoted && tickerKey(quoted) !== tickerKey(ticker)) throw new QuotedSymbolMismatchError(ticker, quoted);
   const timestamps = result?.timestamp ?? [];
   const closes = result?.indicators?.quote?.[0]?.close ?? [];
   const points = timestamps.flatMap((t, i) =>

@@ -72,7 +72,7 @@ it("lets the player lock again when the server never answers", async () => {
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(giveUp.signal);
   sendPick = ({ signal }) => new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
   await act(async () => button("Lock BLUE")!.click());
-  expect(timeout).toHaveBeenCalledWith(16_000);
+  expect(timeout).toHaveBeenCalledWith(20_000);
   await act(async () => giveUp.abort(new DOMException("signal timed out", "TimeoutError")));
   expect(container.textContent).toContain("The server did not answer.");
   expect(button("Lock BLUE")!.matches(":disabled")).toBe(false);

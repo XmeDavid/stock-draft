@@ -86,3 +86,13 @@ it.each([100, 15_100])("only the replacement can commit or release after a no-po
   await expect(retry).resolves.toMatchObject({ symbol: "NEW", pickIndex: 0 });
   expect(inserts).toHaveLength(1);
 });
+
+it("refuses a pick whose check outlived its hold, and frees the turn", async () => {
+  const { setTime, race, inserts } = openDraft(60_000);
+  // The lookup is quick; it is the database that is slow to let the pick in.
+  const pick = makePick(input("ABC"), { resolve: async symbol => { setTime(15_100); return quote(symbol); } });
+  await expect(pick).rejects.toMatchObject({ status: 409, message: expect.stringContaining("took too long") });
+  expect(inserts).toHaveLength(0);
+  expect(race).toMatchObject({ currentPickIndex: 0, draftClock: { pending: null } });
+  await expect(makePick(input("NEW"), { resolve: async symbol => quote(symbol) })).resolves.toMatchObject({ symbol: "NEW", pickIndex: 0 });
+});

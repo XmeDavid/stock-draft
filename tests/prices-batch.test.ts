@@ -64,19 +64,19 @@ it("counts only the exchange rate's move during the holding's own session", asyn
   const point = async () => (await getPrices([stock("US", "USD")], "EUR")).get("yahoo:US");
   // Monday's session starts at Friday's rate and is still running.
   expect(await point()).toMatchObject({ price: 50, previousClose: 50 });
+  expect(await point()).not.toHaveProperty("sessionClose");
   // Friday's went from 80 at 1.25 to 100 at 1.6, whatever the rate has done on Monday.
   marketTime = sec("2027-01-08T20:00:00Z");
-  const friday = await point() as { price: number; previousClose: number };
-  expect(friday.price).toBe(50);
-  expect(friday.price / friday.previousClose).toBeCloseTo((100 / 1.6) / (80 / 1.25), 10);
+  expect(await point()).toMatchObject({ price: 50, previousClose: 64, sessionClose: 62.5 });
   // A missing close falls back to the day before it; no earlier day or no trade time leaves the rate unchanged.
   closes = [1.25, null, 2];
   marketTime = sec("2027-01-11T20:00:00Z");
   expect(await point()).toMatchObject({ previousClose: 64 });
   marketTime = sec("2027-01-07T20:00:00Z");
-  expect(await point()).toMatchObject({ previousClose: 40 });
+  expect(await point()).toMatchObject({ previousClose: 64, sessionClose: 80 });
   marketTime = undefined;
   expect(await point()).toMatchObject({ previousClose: 40 });
+  expect(await point()).not.toHaveProperty("sessionClose");
   // Today has no close yet, and crypto trades on days the rate does not: both end at the rate of now.
   closes = [1.25, 1.6, null];
   marketTime = sec("2027-01-11T20:00:00Z");

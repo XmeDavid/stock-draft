@@ -112,6 +112,8 @@ export async function makePick(
       const race = await lockRace(tx);
       const clock = pickingClock(race, input.receivedAt);
       if (!ownsReservation(clock)) throw new ClockError("stale_turn");
+      // By now the page is about to tell the player to lock again, maybe with another ticker.
+      if (Date.now() >= reservation.expiresAt) throw httpError("Checking the ticker took too long. Lock it again.", 409);
       const draftedAssets = await tx.select({ symbol: assets.symbol, name: assets.name, type: assets.type })
         .from(positions).innerJoin(assets, eq(positions.assetId, assets.id)).where(isNotNull(positions.pickIndex));
       const symbol = assertDraftableSymbol(resolved.symbol);

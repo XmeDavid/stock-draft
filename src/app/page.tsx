@@ -152,8 +152,8 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ symbol, turnSeq }),
-        // The server gives a check 15 seconds. After that this pick can no longer go through.
-        signal: AbortSignal.timeout(16_000),
+        // The server refuses a pick whose check took over 15 seconds, so by now this one can no longer go through.
+        signal: AbortSignal.timeout(20_000),
       });
       if (response.ok) return await reload();
       reportError(((await response.json().catch(() => ({}))) as { error?: string }).error ?? `Pick failed (HTTP ${response.status})`);

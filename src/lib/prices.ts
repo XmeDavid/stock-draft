@@ -10,7 +10,10 @@ export type PriceAsset = {
 };
 export type PriceSuccess = {
   price: number;
+  /** The close before the quoted session, at the exchange rate of that day. */
   previousClose?: number;
+  /** The same price at the exchange rate its session ended with. Set when that session is over and the rate has moved on. */
+  sessionClose?: number;
   /** Set when Yahoo's meta names the instrument. Compared with the drafted ticker. */
   quotedSymbol?: string;
   /** Splits embedded in the quote response (usually only those inside the requested range). */
@@ -224,11 +227,11 @@ export async function searchTickers(query: string): Promise<TickerSearchResult[]
   return groupTickerListings(listings, q);
 }
 
-/** What one unit of a currency is worth in the race currency: now, and how much that changed over one trading day. */
-type Rate = { now: number; move: (session: QuoteSession) => number };
+/** What one unit of a currency is worth in the race currency: now, and at both ends of a trading day. */
+type Rate = { now: number; during: (session: QuoteSession) => { from: number; to: number } };
 
 async function fxRate(from: string, to: string): Promise<Rate> {
-  if (from === to) return { now: 1, move: () => 1 };
+  if (from === to) return { now: 1, during: () => ({ from: 1, to: 1 }) };
   // Yahoo FX ticker "EURUSD=X" = how many USD per 1 EUR. Five days reach back past a weekend and a holiday.
   const ticker = `${to}${from}=X`;
   const { meta = {}, timestamp = [], indicators } = await yahooChart(ticker, "interval=1d&range=5d");
@@ -238,14 +241,14 @@ async function fxRate(from: string, to: string): Promise<Rate> {
   const closes = timestamp.map((time, index) => ({ day: sessionDay(time, offset), close: indicators?.quote?.[0]?.close?.[index] }));
   return {
     now: 1 / price,
-    move: ({ marketTime, gmtOffset }) => {
-      if (marketTime === undefined) return 1;
+    during: ({ marketTime, gmtOffset }) => {
+      if (marketTime === undefined) return { from: 1 / price, to: 1 / price };
       const day = sessionDay(marketTime, gmtOffset);
       const closeOf = (included: (row: { day: string }) => boolean) => closes.findLast((row) => included(row) && row.close)?.close;
       // The newest row is still moving, so a session as new as that ends at the price of now.
       const end = day >= (closes.at(-1)?.day ?? "") ? price : closeOf((row) => row.day <= day) ?? price;
       // Without an earlier close the rate counts as unchanged.
-      return (closeOf((row) => row.day < day) ?? end) / end;
+      return { from: 1 / (closeOf((row) => row.day < day) ?? end), to: 1 / end };
     },
   };
 }
@@ -269,18 +272,20 @@ async function getPricePoint(
   asset: PriceAsset,
   raceCurrency: string,
   rateFrom = (currency: string) => fxRate(currency, raceCurrency),
-): Promise<{ price: number; previousClose?: number }> {
+): Promise<PriceSuccess> {
   if (asset.priceSource === "none") return { price: 1, previousClose: 1 }; // cash: 1 unit = 1 currency unit
   if (asset.priceSource === "coingecko") {
     return { price: await coingeckoQuote(asset.sourceId, raceCurrency) };
   }
   const raw = await yahooPricePoint(asset.sourceId);
   const rate = await rateFrom(asset.quoteCurrency);
+  const { from, to } = rate.during(raw);
   return {
     price: raw.price * rate.now,
-    // The change is what the holding did in the race currency during its own session. On a Monday
-    // morning that is still Friday, so Monday's rate move is not part of it.
-    ...(raw.previousClose === undefined ? {} : { previousClose: raw.previousClose * rate.now / rate.move(raw) }),
+    // A day's change runs between that day's own rates. On a Monday morning the day is still Friday,
+    // so Monday's rate move is part of the price and not of the change.
+    ...(raw.previousClose === undefined ? {} : { previousClose: raw.previousClose * from }),
+    ...(to === rate.now ? {} : { sessionClose: raw.price * to }),
     ...(raw.quotedSymbol ? { quotedSymbol: raw.quotedSymbol } : {}),
     ...(raw.splits ? { splits: raw.splits } : {}),
     ...(raw.marketTime === undefined ? {} : { marketTime: raw.marketTime }),

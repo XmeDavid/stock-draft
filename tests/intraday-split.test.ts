@@ -6,7 +6,7 @@ import { clearQuoteCaches } from "@/lib/quoteCache";
 /** ACME splits 2-for-1 while the first chart is being built: its price series is old, the shares may be new. */
 const state = vi.hoisted(() => ({ revision: 0, quantity: 10, price: 100, splitsAtFetch: [] as number[], fetches: 0,
   /** What the feed says about splits, and what has been applied to the holding. */
-  reported: {} as Record<string, object>, applied: {} as Record<string, { id: string; date: number; ratio: number }[]> }));
+  reported: {} as Record<string, object>, symbol: "ACME", applied: {} as Record<string, { id: string; date: number; ratio: number }[]> }));
 vi.mock("@/lib/race", () => ({ getRace: async () => ({ status: "running", currency: "USD", startedAt: new Date(0) }) }));
 vi.mock("@/lib/applyCorporateActions", () => ({ readActionLogOrReport: async () => ({ ...emptyActionLog(), revision: state.revision, appliedSplitsByPosition: state.applied }) }));
 vi.mock("@/lib/data", () => ({
@@ -17,14 +17,14 @@ vi.mock("@/lib/data", () => ({
 
 beforeEach(() => {
   clearQuoteCaches();
-  Object.assign(state, { revision: 0, quantity: 10, price: 100, splitsAtFetch: [], fetches: 0, reported: {}, applied: {} });
+  Object.assign(state, { revision: 0, quantity: 10, price: 100, splitsAtFetch: [], fetches: 0, reported: {}, applied: {}, symbol: "ACME" });
   vi.stubGlobal("fetch", async (url: string) => {
     state.fetches += 1;
     const price = state.price;
     if (state.splitsAtFetch.includes(state.fetches)) Object.assign(state, { revision: state.revision + 1, quantity: state.quantity * 2, price: price / 2 });
     // Yahoo only mentions splits when asked.
     const events = url.includes("events=split") ? { splits: state.reported } : undefined;
-    return { ok: true, json: async () => ({ chart: { result: [{ events, timestamp: [Date.now() / 1000 - 3600], indicators: { quote: [{ close: [price] }] } }] } }) };
+    return { ok: true, json: async () => ({ chart: { result: [{ meta: { symbol: state.symbol }, events, timestamp: [Date.now() / 1000 - 3600], indicators: { quote: [{ close: [price] }] } }] } }) };
   });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -57,4 +57,11 @@ it("holds the last known price while the feed is ahead of the holding, and draws
   const applied = await getIntradayHistory("1d");
   expect(applied.history.at(-1)![1]).toBe(1200);
   expect(applied.degraded).toBe(false);
+});
+
+it("does not value the shares at the price of another company the ticker now leads to", async () => {
+  Object.assign(state, { price: 40, symbol: "BUYER" });
+  const { history, degraded } = await getIntradayHistory("1d");
+  expect(new Set(history.map((row) => row[1]))).toEqual(new Set([1000]));
+  expect(degraded).toBe(true);
 });

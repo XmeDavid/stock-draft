@@ -99,6 +99,9 @@ it("answers a wrong password and a removed player alike", async () => {
 it("refuses a short, unchanged or malformed new password, and never quotes the body back", async () => {
   const short = await changeAs(playerCookie(id), { currentPassword: "old-password", newPassword: "12345" });
   expect([short.status, (await short.json()).error]).toEqual([400, "Password must be at least 6 characters"]);
+  // bcrypt reads 72 bytes, so the end of a longer password would never be checked. An é takes two.
+  const long = await changeAs(playerCookie(id), { currentPassword: "old-password", newPassword: "é".repeat(37) });
+  expect([long.status, (await long.json()).error]).toEqual([400, "Password must be at most 72 characters"]);
   expect((await changeAs(playerCookie(id), { currentPassword: "old-password", newPassword: "old-password" })).status).toBe(400);
   const broken = await changeAs(playerCookie(id), "hunter2-secret");
   expect(broken.status).toBe(400);

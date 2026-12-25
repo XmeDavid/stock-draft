@@ -79,6 +79,18 @@ describe("standings todayChange", () => {
     expect((await ada()).todayChange).toBe(0);
   });
 
+  it("scores a day that is over at that day's own exchange rate, not at the rate of now", async () => {
+    const friday = Date.now() / 1000 - 3 * 24 * 3600;
+    const over = (price: number, previousClose: number, sessionClose: number) => ({ ...quote(price, previousClose, friday), sessionClose });
+    // Friday took the MVP from 55 to 52. Monday's rate makes that 48, below the floor, and the long's flat 100 a 96.
+    state.quotes = { MVP: over(48, 55, 52), LONG: over(96, 100, 100), SHRT: over(100, 100, 100) };
+    const row = await ada();
+    expect(row.currentValue).toBe(0 + 960 + 0 + 1000);
+    expect(row.todayChange).toBeCloseTo(-60);
+    expect(row.positions.find((position) => position.symbol === "MVP")!.todayGainPct).toBeCloseTo((52 / 55 - 1) * 100);
+    expect(row.positions.find((position) => position.symbol === "LONG")!.todayGainPct).toBeCloseTo(0);
+  });
+
   it.each([["no previous close", quote(90)], ["no quote", { error: "timeout" }], ["a junk close", quote(90, 0)]])(
     "is unknown, not partial, when one holding has %s", async (_, broken) => {
       state.quotes.LONG = broken;

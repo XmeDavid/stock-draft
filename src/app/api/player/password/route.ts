@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { players } from "@db/schema";
 import { getDb } from "@/lib/db";
 import { hashPassword, verifyPassword } from "@/lib/password";
-import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from "@/lib/passwordRules";
+import { passwordProblem } from "@/lib/passwordRules";
 import { PLAYER_COOKIE, playerIdFromCookie } from "@/lib/playerSession";
 import { privateResponseHeaders } from "@/lib/privateResponse";
 
@@ -27,7 +27,8 @@ export async function PUT(req: NextRequest) {
   if (typeof currentPassword !== "string" || typeof newPassword !== "string") {
     return reply(400, { error: "Current and new password are required" });
   }
-  if (newPassword.length < MIN_PASSWORD_LENGTH) return reply(400, { error: PASSWORD_TOO_SHORT });
+  const problem = passwordProblem(newPassword);
+  if (problem) return reply(400, { error: problem });
 
   const wrong = () => reply(403, { error: "Current password is wrong" });
   try {

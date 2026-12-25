@@ -108,8 +108,9 @@ export async function GET(req: NextRequest) {
     const orderedPositions = player.positions.filter((position) => showMvp || position.side !== "short").sort(
       (a, b) => (a.pickIndex ?? Number.MAX_SAFE_INTEGER) - (b.pickIndex ?? Number.MAX_SAFE_INTEGER)
     );
-    // Scores at the start of the day, for `todayChange`. Null when a holding's is unknown.
+    // Scores at both ends of the day, for `todayChange`. The start is null when a holding's is unknown.
     const dayStart: (number | null)[] = [];
+    const dayEnd: number[] = [];
     const sessions: ({ type: string } & QuoteSession)[] = [];
     const positions = orderedPositions.map((position) => {
         const key = String(position.id);
@@ -122,6 +123,7 @@ export async function GET(req: NextRequest) {
         let possibleCorporateAction = false;
         let priceBasis: PriceBasis = "start";
         let previousClose: number | undefined;
+        let sessionClose: number | undefined;
         let hint: string | null = null;
         let lastSession: string | null = null;
         if (race.status === "running") {
@@ -149,7 +151,10 @@ export async function GET(req: NextRequest) {
             quote, session, startPrice, startedAt: race.startedAt, now: quotedAt,
             splits: actionLog?.appliedSplitsByPosition[key],
           });
-          if (priceBasis === "live") lastSession = endedSession(session, quotedAt, now);
+          if (priceBasis === "live") {
+            lastSession = endedSession(session, quotedAt, now);
+            sessionClose = live && "price" in live ? live.sessionClose : undefined;
+          }
           if (pricingStatus === "unpriced") {
             stale = true;
             // Successful quotes always match the ticker; a redirect arrives as a failure carrying the other symbol.
@@ -173,7 +178,9 @@ export async function GET(req: NextRequest) {
         const holding = { quantity, allocation, isMvp, startPrice, type: position.asset.type, side: position.side };
         const scored = { price: currentPrice, previousClose, pricingStatus, possibleCorporateAction, priceBasis };
         const valued = valuePosition(holding, scored);
+        const day = valuePosition(holding, { ...scored, price: sessionClose ?? currentPrice });
         dayStart.push(previousClose === undefined ? null : valuePosition(holding, { ...scored, price: previousClose }).value);
+        dayEnd.push(day.value);
         return {
           positionId: position.id,
           assetId: position.assetId,
@@ -192,7 +199,7 @@ export async function GET(req: NextRequest) {
           startPrice,
           currentPrice,
           value: valued.value,
-          todayGainPct: valued.todayGainPct,
+          todayGainPct: day.todayGainPct,
           ...(showMvp && lastSession ? { lastSession } : {}),
           marketGainPct: valued.marketGainPct,
           gainPct: valued.gainPct,
@@ -213,7 +220,7 @@ export async function GET(req: NextRequest) {
       gainPct: capital > 0 ? percentGain(currentValue, capital) : 0,
       // A change that carries the doubled MVP or the short would give them away before the reveal.
       ...(race.status === "running" && showMvp
-        ? { ...playerToday(positions.map(({ value }, index) => ({ value, dayStartValue: dayStart[index], day: tradingDay(sessions[index]) }))), lastSession: lastSessionDay(sessions, now, quotedAt) }
+        ? { ...playerToday(dayEnd.map((value, index) => ({ value, dayStartValue: dayStart[index], day: tradingDay(sessions[index]) }))), lastSession: lastSessionDay(sessions, now, quotedAt) }
         : { todayChange: null, todayPct: null, lastSession: null }),
       ...(showMvp ? { stale } : {}),
       positions,

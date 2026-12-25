@@ -206,6 +206,7 @@ function TimeBanks({ draft, columns, remaining }: { draft: DraftState; columns: 
   // The server's queue is the projected order for the *next* turn; whoever is on the clock now goes first.
   const overtimeOrder = clock?.phase === "overtime" && currentPlayerId !== null && queue.includes(currentPlayerId)
     ? [currentPlayerId, ...queue.filter(id => id !== currentPlayerId)] : queue;
+  const inMain = columns.filter(player => banks.get(player.id)?.dropNumber == null);
   const finished = clock?.players.filter(player => player.dropNumber !== null && player.picksMade === draft.picksPerPlayer) ?? [];
 
   function badge(playerId: number) {
@@ -230,10 +231,8 @@ function TimeBanks({ draft, columns, remaining }: { draft: DraftState; columns: 
 
   return (
     <section aria-label="Time banks" className="rounded-2xl bg-gradient-to-br from-gray-950 via-indigo-950 to-violet-950 p-4 text-white shadow-xl shadow-indigo-950/10 sm:px-5">
-      <ul aria-label="Main time banks" className="flex flex-wrap gap-2">
-        {columns.filter(player => banks.get(player.id)?.dropNumber == null).map(player => badge(player.id))}
-      </ul>
-      {(queue.length > 0 || finished.length > 0) && <div className="mt-4 border-t border-white/15 pt-3">
+      {inMain.length > 0 && <ul aria-label="Main time banks" className="flex flex-wrap gap-2">{inMain.map(player => badge(player.id))}</ul>}
+      {(queue.length > 0 || finished.length > 0) && <div className={inMain.length > 0 ? "mt-4 border-t border-white/15 pt-3" : ""}>
         <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">Overtime · turn order</h3>
         <p className="mt-1 text-xs text-indigo-200">Times show overtime used. Least used picks next.</p>
         <ol className="mt-2 flex flex-wrap gap-2">{overtimeOrder.map(badge)}</ol>

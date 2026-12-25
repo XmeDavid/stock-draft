@@ -30,6 +30,7 @@ import {
   daysLed,
   personalityFor,
   ranksForValues,
+  withLiveValues,
   type SnapshotPoint,
 } from "@/lib/gamification";
 
@@ -220,7 +221,8 @@ export async function GET(req: NextRequest) {
   });
 
   const playerRows = unsortedRows.sort((a, b) => b.currentValue - a.currentValue);
-  const currentRanks = new Map(playerRows.map((player, index) => [player.id, index + 1]));
+  const liveValues = playerRows.map((player) => ({ playerId: player.id, value: player.currentValue }));
+  const currentRanks = ranksForValues(liveValues);
   const points: SnapshotPoint[] = snapshots.map((snapshot) => ({
     playerId: snapshot.playerId,
     date: snapshot.date,
@@ -272,7 +274,7 @@ export async function GET(req: NextRequest) {
   const weeklyMatchups = race.startedAt
     ? buildWeeklyMatchups(
         enrichedPlayers.map(({ id, name }) => ({ id, name })),
-        points,
+        race.status === "running" && hasShorts ? withLiveValues(points, liveValues, race.startedAt) : points,
         race.startedAt,
         through, hasShorts, capital
       )

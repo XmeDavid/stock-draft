@@ -241,8 +241,8 @@ export default function Leaderboard({ players, currency, live = true, onOpenChan
   // One weekday for the column when everyone's numbers are from the same past session.
   const sharedSession = players.length > 0 && players.every((p) => p.lastSession === players[0].lastSession) ? players[0].lastSession : null;
 
-  // A final table gives level players the same place; a running one keeps counting rows.
-  const finalPlace = new Map(live ? [] : placesFor(players, (p) => p.currentValue).flatMap(({ place, rows }) => rows.map((p) => [p.id, place])));
+  // Level players share a place, as they do in the gaps, the match points and the finish.
+  const places = new Map(placesFor(players, (p) => p.currentValue).flatMap(({ place, rows }) => rows.map((p) => [p.id, place])));
 
   return (
     <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-950/70">
@@ -277,7 +277,7 @@ export default function Leaderboard({ players, currency, live = true, onOpenChan
             }}
           >
             <span className="leading-tight">
-              <span className="block text-lg font-black leading-6">{finalPlace.get(p.id) ?? i + 1}</span>
+              <span className="block text-lg font-black leading-6">{places.get(p.id)}</span>
               {live && p.rankMovement !== 0 && (
                 <span className={`block text-xs font-bold ${tone(p.rankMovement)}`} title="Places moved since the previous day">
                   <span aria-hidden>{p.rankMovement > 0 ? "↑" : "↓"}{Math.abs(p.rankMovement)}</span>

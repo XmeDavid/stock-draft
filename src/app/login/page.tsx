@@ -1,11 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
 export default function Login() {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  // Read on submit instead of kept in state: React would clear what was typed or filled in before the page was ready.
+  const username = useRef<HTMLInputElement>(null);
+  const password = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const router = useRouter();
@@ -17,7 +18,7 @@ export default function Login() {
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username: username.current!.value, password: password.current!.value }),
       });
       if (res.ok) router.push("/");
       else setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Login failed");
@@ -32,10 +33,8 @@ export default function Login() {
     <main className="mx-auto mt-24 max-w-sm p-4">
       <h1 className="mb-4 text-xl font-bold">Log in</h1>
       <form onSubmit={submit} className="space-y-3">
-        <input value={username} onChange={(e) => setUsername(e.target.value)}
-          placeholder="Username" autoComplete="username" className="w-full rounded border p-2" autoFocus />
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-          placeholder="Password" autoComplete="current-password" className="w-full rounded border p-2" />
+        <input ref={username} placeholder="Username" autoComplete="username" className="w-full rounded border p-2" autoFocus />
+        <input ref={password} type="password" placeholder="Password" autoComplete="current-password" className="w-full rounded border p-2" />
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button disabled={busy} className="w-full rounded bg-gray-800 p-2 text-white disabled:opacity-50">
           {busy ? "Logging in…" : "Log in"}

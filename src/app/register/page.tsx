@@ -1,13 +1,14 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
 export default function Register() {
-  const [inviteCode, setInviteCode] = useState("");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
+  // Read on submit instead of kept in state: React would clear what was typed or filled in before the page was ready.
+  const inviteCode = useRef<HTMLInputElement>(null);
+  const username = useRef<HTMLInputElement>(null);
+  const password = useRef<HTMLInputElement>(null);
+  const name = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const router = useRouter();
@@ -19,7 +20,10 @@ export default function Register() {
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inviteCode, username, password, name }),
+        body: JSON.stringify({
+          inviteCode: inviteCode.current!.value, username: username.current!.value,
+          password: password.current!.value, name: name.current!.value,
+        }),
       });
       if (res.ok) router.push("/");
       else setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Registration failed");
@@ -37,14 +41,10 @@ export default function Register() {
         First time playing? <Link href="/#rules" className="font-semibold text-indigo-700 underline dark:text-indigo-300">Read the rules</Link>.
       </p>
       <form onSubmit={submit} className="space-y-3">
-        <input value={inviteCode} onChange={(e) => setInviteCode(e.target.value)}
-          placeholder="Invite code" className="w-full rounded border p-2" autoFocus />
-        <input value={username} onChange={(e) => setUsername(e.target.value)}
-          placeholder="Username" autoComplete="username" className="w-full rounded border p-2" />
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-          placeholder="Password" autoComplete="new-password" className="w-full rounded border p-2" />
-        <input value={name} onChange={(e) => setName(e.target.value)}
-          placeholder="Display name (optional)" className="w-full rounded border p-2" />
+        <input ref={inviteCode} placeholder="Invite code" className="w-full rounded border p-2" autoFocus />
+        <input ref={username} placeholder="Username" autoComplete="username" className="w-full rounded border p-2" />
+        <input ref={password} type="password" placeholder="Password" autoComplete="new-password" className="w-full rounded border p-2" />
+        <input ref={name} placeholder="Display name (optional)" className="w-full rounded border p-2" />
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button disabled={busy} className="w-full rounded bg-gray-800 p-2 text-white disabled:opacity-50">
           {busy ? "Registering…" : "Register"}

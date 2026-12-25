@@ -181,6 +181,8 @@ describe("draft board labels", () => {
     const html = render({ ...draft, clock: view, currentPlayerId: 2, yourPlayerId: null, yourTurn: false });
     const section = html.slice(html.indexOf("Overtime · turn order"));
     expect(section.indexOf("Seat 2")).toBeLessThan(section.indexOf("Seat 1"));
+    // Every main bank is spent, so nothing stands above the overtime order.
+    expect(html).not.toContain("Main time banks");
   });
 
   it("keeps a player's own locked MVP off the board until the reveal, but not from the admin", () => {

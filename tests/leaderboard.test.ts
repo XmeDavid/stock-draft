@@ -36,6 +36,7 @@ it.each([2, 8])("shows %i players' lead, gaps and day, and rank movement only wh
 it("handles a tie, a lone player and an unknown day", async () => {
   await show([player(1, 1000), player(2, 1000)]);
   expect(rows()[1].textContent).toContain("level");
+  expect(rows().map((row) => row.textContent![0])).toEqual(["1", "1"]);
   await show([player(1, 1000, { todayChange: null, todayPct: null })]);
   expect(rows()[0].textContent).not.toMatch(/ahead|level|\+0\.42/);
   expect(rows()[0].textContent).toContain("— today");

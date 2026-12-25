@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWeeklyMatchups, daysLed, matchupThrough, matchupWeek, pairingsForWeek, personalityFor, ranksForValues } from "@/lib/gamification";
+import { buildWeeklyMatchups, daysLed, matchupThrough, matchupWeek, pairingsForWeek, personalityFor, ranksForValues, withLiveValues } from "@/lib/gamification";
 
 describe("gamification", () => {
   it("calculates ranks and credits tied daily leaders", () => {
@@ -7,6 +7,9 @@ describe("gamification", () => {
       { playerId: 1, value: 9000 },
       { playerId: 2, value: 11000 },
     ]).get(2)).toBe(1);
+    // Level players share a place, and the places they fill are skipped.
+    expect([...ranksForValues([{ playerId: 1, value: 9000 }, { playerId: 2, value: 9000 }, { playerId: 3, value: 8000 }])])
+      .toEqual([[1, 1], [2, 1], [3, 3]]);
     const led = daysLed([
       { playerId: 1, date: new Date("2026-08-01"), totalValue: 11000 },
       { playerId: 2, date: new Date("2026-08-01"), totalValue: 11000 },
@@ -128,6 +131,30 @@ describe("weekly returns across week boundaries", () => {
     expect(returnsB.map((value) => value === null)).toEqual([true, true, false, true, false]);
     expect(compounded(returnsA)).toBeCloseTo(12500 / 10000, 10);
     expect(compounded(returnsB)).toBeCloseTo(9000 / 8000, 10);
+  });
+});
+
+describe("the open week", () => {
+  const startedAt = new Date("2027-01-04T15:30:00Z");
+  const players = [{ id: 1, name: "Ana" }, { id: 2, name: "Bo" }];
+  const saved = (dates: string[]) => dates.flatMap((date) => players.map(({ id }) => ({ playerId: id, date: new Date(date), totalValue: 10000 })));
+  const live = [{ playerId: 1, value: 10500 }, { playerId: 2, value: 9900 }];
+  const weeks = (points: ReturnType<typeof saved>, now: Date) => buildWeeklyMatchups(players, points, startedAt, now, true, 10000);
+
+  it("follows the live values and leaves the weeks before it alone", () => {
+    const now = new Date("2027-01-13T10:00:00Z");
+    const points = saved(["2027-01-04", "2027-01-10", "2027-01-12"]);
+    const [first, second] = weeks(withLiveValues(points, live, startedAt, now), now);
+    expect(first).toEqual(weeks(points, now)[0]);
+    expect(second).toMatchObject({ winnerId: 1, complete: false });
+    expect(second.returnA).toBeCloseTo(5);
+    expect(second.returnB).toBeCloseTo(-1);
+  });
+
+  it("stops at the save of its last day, which is its result", () => {
+    const points = saved(["2027-01-04", "2027-01-10"]);
+    expect(withLiveValues(points, live, startedAt, new Date("2027-01-10T23:00:00Z"))).toBe(points);
+    expect(withLiveValues(points, live, startedAt, new Date("2027-01-11T00:00:00Z"))).toHaveLength(points.length + 2);
   });
 });
 

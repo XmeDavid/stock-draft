@@ -58,6 +58,9 @@ export default function Chart({ history, players, startingCapital, highlightId =
     ? (value: unknown) => formatIntradayLabel(value, timeRange)
     : formatChartDate;
   const dashes = playerDashes(players);
+  const values = history.flatMap((point) => players.map((p) => point[String(p.id)]).filter((v) => typeof v === "number"));
+  // On the first days the range is so narrow that short labels would all read the same "10K".
+  const narrow = Math.max(...values, startingCapital) - Math.min(...values, startingCapital) < 100;
   return (
     <div>
       <div className="h-[360px] w-full" onMouseLeave={() => onHighlight?.(null)}>
@@ -84,9 +87,9 @@ export default function Chart({ history, players, startingCapital, highlightId =
               axisLine={false}
               tickLine={false}
               tick={{ fontSize: 11, fill: "#9ca3af" }}
-              width={44}
+              width={narrow ? 60 : 44}
               domain={["auto", "auto"]}
-              tickFormatter={(value) => compact.format(Number(value))}
+              tickFormatter={(value) => narrow ? Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 }) : compact.format(Number(value))}
             />
             <Tooltip
               content={<StandingsTooltip players={players} highlightId={highlightId} formatLabel={formatLabel} />}

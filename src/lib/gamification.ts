@@ -1,3 +1,5 @@
+import { placesFor } from "@/lib/places";
+
 export type SnapshotPoint = {
   playerId: number;
   date: Date;
@@ -21,9 +23,9 @@ export type WeeklyMatchup = {
   complete: boolean;
 };
 
+/** Level players share a place. */
 export function ranksForValues(values: { playerId: number; value: number }[]): Map<number, number> {
-  const sorted = [...values].sort((a, b) => b.value - a.value || a.playerId - b.playerId);
-  return new Map(sorted.map((row, index) => [row.playerId, index + 1]));
+  return new Map(placesFor(values, (row) => row.value).flatMap(({ place, rows }) => rows.map((row) => [row.playerId, place])));
 }
 
 export function daysLed(points: SnapshotPoint[]): Map<number, number> {
@@ -80,6 +82,16 @@ export function matchupWeek(startedAt: Date, through: Date): number {
   const seasonStart = new Date(`${startedAt.toISOString().slice(0, 10)}T00:00:00.000Z`);
   const elapsed = Math.max(0, through.getTime() - seasonStart.getTime());
   return Math.floor(elapsed / (7 * 86_400_000)) + 1;
+}
+
+/**
+ * Adds the live values, so the open week moves with the rest of the page. Once the last day of that
+ * week is saved, that save is its result, and later moves belong to the next week.
+ */
+export function withLiveValues(points: SnapshotPoint[], live: { playerId: number; value: number }[], startedAt: Date, now = new Date()): SnapshotPoint[] {
+  const lastDay = Date.parse(startedAt.toISOString().slice(0, 10)) + (matchupWeek(startedAt, now) * 7 - 1) * 86_400_000;
+  if (points.some((point) => point.date.getTime() >= lastDay)) return points;
+  return [...points, ...live.map(({ playerId, value }) => ({ playerId, date: now, totalValue: value }))];
 }
 
 export function buildWeeklyMatchups(

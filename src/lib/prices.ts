@@ -146,7 +146,7 @@ function mapInstrumentType(instrumentType: unknown): string {
     case "ETF":
       return "etf";
     case "FUTURE":
-      return "gold";
+      return "future";
     case "EQUITY":
       return "equity";
     default:

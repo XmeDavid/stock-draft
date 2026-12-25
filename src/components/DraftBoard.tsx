@@ -36,6 +36,9 @@ export type DraftState = {
   yourTurn: boolean;
   picksPerPlayer: number;
   perPickAmount: number;
+  /** Both null in an untimed draft. */
+  draftBankSeconds?: number | null;
+  overtimeShotSeconds?: number | null;
   scheduledStartAt: string | null;
   endAt: string | null;
   /** Server-computed whole days until the race ends; null without an end date. */

@@ -277,6 +277,8 @@ export default function Home() {
           currency={draft.currency}
           picksPerPlayer={draft.picksPerPlayer}
           perPickAmount={draft.perPickAmount}
+          draftBankSeconds={draft.draftBankSeconds}
+          overtimeShotSeconds={draft.overtimeShotSeconds}
           open={rulesOpen}
           onOpenChange={setRulesOpen}
         />

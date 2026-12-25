@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import AssetLogo from "@/components/AssetLogo";
 import type { DraftState } from "@/components/DraftBoard";
-import { LOGO_EDGE } from "@/components/SecretChoice";
 import { buildReveal, claimReveal, raceKey, revealDue, watchDraft, type RevealAsset, type RevealScene } from "@/lib/secretReveal";
 import styles from "./SecretsReveal.module.css";
 
@@ -183,7 +182,7 @@ export function RevealShow({ scenes, onClose }: { scenes: RevealScene[]; onClose
 const owned = ({ short }: RevealScene) => short.ownerName === null ? short.symbol : `${short.ownerName}’s ${short.symbol}`;
 
 function Logo({ asset, size = 96, color }: { asset: RevealAsset; size?: number; color?: string }) {
-  return <AssetLogo src={asset.logoUrl} symbol={asset.symbol} name={asset.name} size={size} color={color} className={LOGO_EDGE} />;
+  return <AssetLogo src={asset.logoUrl} symbol={asset.symbol} name={asset.name} size={size} color={color} />;
 }
 
 function Confetti({ delay = 0 }: { delay?: number }) {

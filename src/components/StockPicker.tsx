@@ -329,7 +329,7 @@ export default function StockPicker({
                     ) : (
                       <>
                         <span className={taken !== null ? "opacity-40 grayscale" : ""}>
-                          <AssetLogo src={option.listing.logoUrl} symbol={option.listing.symbol} name={option.listing.name} size={option.nested ? 32 : 40} className="[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)]" />
+                          <AssetLogo src={option.listing.logoUrl} symbol={option.listing.symbol} name={option.listing.name} size={option.nested ? 32 : 40} />
                         </span>
                         <span className={`min-w-0 flex-1 ${taken !== null ? "text-gray-500 dark:text-gray-400" : ""}`}>
                           <span className={`block truncate font-semibold ${option.nested ? "text-sm" : ""}`}>{option.listing.name}</span>
@@ -357,7 +357,7 @@ export default function StockPicker({
       {selected && (
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 sm:gap-4 sm:p-4 dark:border-indigo-900 dark:bg-indigo-950/30"
           onKeyDown={event => { if (event.key === "Escape") startOver(); }}>
-          <AssetLogo key={selected.symbol} src={quote?.logoUrl ?? selected.logoUrl} symbol={selected.symbol} name={name || selected.symbol} size={52} className="[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)]" />
+          <AssetLogo key={selected.symbol} src={quote?.logoUrl ?? selected.logoUrl} symbol={selected.symbol} name={name || selected.symbol} size={52} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2">
               <strong className="font-mono text-lg">{selected.symbol}</strong>

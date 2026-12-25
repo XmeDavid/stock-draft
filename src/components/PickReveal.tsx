@@ -74,7 +74,7 @@ export default function PickReveal({
           name={pick.name}
           size={112}
           color={player?.color}
-          className="[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)] ticker-emblem relative mx-auto mt-6 rounded-3xl text-2xl shadow-lg"
+          className="ticker-emblem relative mx-auto mt-6 rounded-3xl text-2xl shadow-lg"
         />
         <h2 className="relative mt-5 font-mono text-5xl font-black tracking-tight">{pick.symbol}</h2>
         <p className="relative mt-2 text-gray-300">{pick.name}</p>

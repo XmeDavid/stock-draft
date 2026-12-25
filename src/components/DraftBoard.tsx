@@ -354,7 +354,7 @@ export default function DraftBoard({
                       }`}>
                       {pick ? (
                         <div className="flex items-center gap-2.5">
-                          <AssetLogo src={pick.logoUrl} symbol={pick.symbol} name={pick.name} size={36} color={p.color} className="[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)]" />
+                          <AssetLogo src={pick.logoUrl} symbol={pick.symbol} name={pick.name} size={36} color={p.color} />
                           <span className="min-w-0">
                             <span className="block font-mono font-semibold">
                               {showMvps && pick.isMvp && <span className="mr-1 text-amber-500" title="MVP pick">★</span>}

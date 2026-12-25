@@ -3,9 +3,6 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import AssetLogo from "@/components/AssetLogo";
 import type { DraftPick } from "@/components/DraftBoard";
 
-/** Some logos are white on transparent; a hairline shadow keeps them visible on their white tile. */
-export const LOGO_EDGE = "[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)]";
-
 export type ChoiceGroup = { id: number; name?: string; color: string; picks: DraftPick[] };
 
 const TONES = {
@@ -77,7 +74,7 @@ function Chooser({ tone, groups, question, onLock, error }: {
           <button key={item.pickIndex} type="button" aria-pressed={active} disabled={pending} title={item.name}
             onClick={(event) => { chosenCard.current = event.currentTarget; setFailure(""); setChosen(item.pickIndex); }}
             className={`flex min-w-0 items-center gap-2 rounded-xl border bg-white p-2 text-left max-[359px]:gap-1.5 max-[359px]:p-1.5 transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-60 motion-reduce:transition-none dark:bg-gray-900 ${active ? style.chosen : style.card}`}>
-            <AssetLogo src={item.logoUrl} symbol={item.symbol} name={item.name} size={36} color={group.color} className={LOGO_EDGE} />
+            <AssetLogo src={item.logoUrl} symbol={item.symbol} name={item.name} size={36} color={group.color} />
             <span className="min-w-0">
               <span className="block font-mono text-sm leading-tight font-bold wrap-anywhere max-[359px]:text-xs">{item.symbol}</span>
               <span className="block truncate text-xs text-gray-600 dark:text-gray-400">{item.name}</span>
@@ -131,7 +128,7 @@ function Sealed({ asset, label, ref }: {
   }, [peeking]);
   return (
     <div ref={ref} tabIndex={-1} className="mt-3 flex min-h-16 items-center gap-3 rounded-xl bg-white p-3 outline-none dark:bg-gray-900">
-      {peeking && <AssetLogo src={asset.logoUrl} symbol={asset.symbol} name={asset.name} size={36} className={LOGO_EDGE} />}
+      {peeking && <AssetLogo src={asset.logoUrl} symbol={asset.symbol} name={asset.name} size={36} />}
       <div className="min-w-0 flex-1 text-sm" aria-live="polite">
         <p className="font-bold wrap-anywhere">{peeking ? asset.label : label}</p>
         <p className="truncate text-xs text-gray-600 dark:text-gray-400">{peeking ? asset.name : "Locked. Nobody else can see it yet."}</p>

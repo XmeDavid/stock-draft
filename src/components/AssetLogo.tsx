@@ -2,6 +2,9 @@
 import Image from "next/image";
 import { useState } from "react";
 
+// Some logos are white on transparent; the hairline shadow keeps them visible on the white tile.
+const EDGE = "[&_img]:drop-shadow-[0_0_1px_rgb(0_0_0/0.55)]";
+
 export default function AssetLogo({
   src,
   symbol,
@@ -20,7 +23,7 @@ export default function AssetLogo({
   const [failed, setFailed] = useState(false);
   return (
     <span
-      className={`grid shrink-0 place-items-center overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/5 dark:ring-white/10 ${className}`}
+      className={`grid shrink-0 place-items-center overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/5 dark:ring-white/10 ${EDGE} ${className}`}
       style={{ width: size, height: size }}
     >
       {!failed ? (

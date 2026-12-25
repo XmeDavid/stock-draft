@@ -213,7 +213,7 @@ export default function Home() {
                 onClick={() => setProfileOpen((open) => !open)}
                 className="rounded border px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
               >
-                Edit strategy
+                Your profile
               </button>
               <button onClick={logout} className="rounded border px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800">Log out</button>
             </>

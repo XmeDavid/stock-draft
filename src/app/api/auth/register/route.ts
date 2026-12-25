@@ -3,6 +3,7 @@ import { players } from "@db/schema";
 import { getDb } from "@/lib/db";
 import { assertPhase, lockRegistration } from "@/lib/race";
 import { hashPassword } from "@/lib/password";
+import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from "@/lib/passwordRules";
 import { signToken } from "@/lib/session";
 import { PLAYER_COOKIE } from "@/lib/playerSession";
 import { nextPlayerColor } from "@/lib/palette";
@@ -30,8 +31,8 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    if (typeof password !== "string" || password.length < 6) {
-      return NextResponse.json({ error: "Password must be at least 6 characters" }, { status: 400 });
+    if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
+      return NextResponse.json({ error: PASSWORD_TOO_SHORT }, { status: 400 });
     }
 
     const displayName = typeof name === "string" && name.trim() ? name.trim() : user;

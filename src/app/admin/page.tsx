@@ -297,11 +297,6 @@ export default function AdminConsole() {
             </p>
           </section>
 
-          <AdminPlayers roster={draft.roster} busy={busy} onRemove={(player) => run(async () => {
-            await api(`/api/admin/players/${player.id}`, { method: "DELETE" });
-            return `${player.name} removed.`;
-          })} />
-
           <section className="space-y-2">
             <h2 className="text-lg font-semibold">Start draft</h2>
             <button
@@ -446,6 +441,18 @@ export default function AdminConsole() {
           <Link href="/" className="text-sm text-blue-600 underline">Open the public standings</Link>
         </section>
       )}
+
+      {/* One place for every phase: a phase change must not unmount a temporary password on screen. */}
+      <AdminPlayers
+        roster={draft.roster}
+        busy={busy}
+        onRemove={phase === "registration" ? (player) => run(async () => {
+          await api(`/api/admin/players/${player.id}`, { method: "DELETE" });
+          return `${player.name} removed.`;
+        }) : undefined}
+        onResetPassword={async (player) =>
+          (await post<{ temporaryPassword: string }>(`/api/admin/players/${player.id}/password`)).temporaryPassword}
+      />
 
       <details className="rounded-xl border border-red-200 bg-red-50/50 dark:border-red-950 dark:bg-red-950/10">
         <summary className="cursor-pointer select-none p-4 text-sm font-semibold text-red-700 dark:text-red-400">

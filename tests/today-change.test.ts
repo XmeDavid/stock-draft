@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { emptyActionLog, type AppliedSplit } from "@/lib/corporateActions";
 import { clearQuoteCaches } from "@/lib/quoteCache";
 import type { PriceResult } from "@/lib/prices";
-import { dayStartPrice, endToday, lastSessionDay, playerToday, tradingDay } from "@/lib/todayChange";
+import { dayPrices, endToday, lastSessionDay, playerToday, tradingDay } from "@/lib/todayChange";
 
 const sec = (iso: string) => Date.parse(iso) / 1000;
 const NEW_YORK = -5 * 3600;
@@ -91,6 +91,16 @@ describe("standings todayChange", () => {
     expect(row.positions.find((position) => position.symbol === "LONG")!.todayGainPct).toBeCloseTo(0);
   });
 
+  it("has no change yet from a session before the race began", async () => {
+    // Started this morning, entered at the last session's close and the rate of now. That session ended at a higher rate.
+    state.startedAt = new Date().toISOString();
+    const before = { ...quote(100, 95, Date.now() / 1000 - 4 * 24 * 3600), sessionClose: 105 };
+    state.quotes = { MVP: before, LONG: before, SHRT: before };
+    const row = await ada();
+    expect(row).toMatchObject({ currentValue: 3000, todayChange: 0, todayPct: 0 });
+    expect(row.positions[0].todayGainPct).toBe(0);
+  });
+
   it.each([["no previous close", quote(90)], ["no quote", { error: "timeout" }], ["a junk close", quote(90, 0)]])(
     "is unknown, not partial, when one holding has %s", async (_, broken) => {
       state.quotes.LONG = broken;
@@ -126,7 +136,8 @@ describe("standings todayChange", () => {
   });
 });
 
-describe("dayStartPrice", () => {
+describe("dayPrices", () => {
+  const dayStartPrice = (input: Parameters<typeof dayPrices>[0]) => dayPrices(input).start;
   const base = { startPrice: 100, startedAt: new Date("2026-07-03T15:00:00Z"), session: { marketTime: sec("2026-07-03T20:00:00Z"), gmtOffset: NEW_YORK },
     quote: { price: 104, previousClose: 90, pricingStatus: "live", possibleCorporateAction: false, priceBasis: "live" } as const };
 

@@ -127,7 +127,7 @@ export default function AdminConsole() {
       // Longer than the 15 seconds after which the server refuses the pick.
       await post("/api/admin/draft/pick", { symbol, turnSeq, playerId }, AbortSignal.timeout(20_000));
     } catch (e) {
-      reportError((e as Error).name === "TimeoutError" ? "The server did not answer. Lock it again." : (e as Error).message);
+      reportError((e as Error).name === "TimeoutError" ? "The server did not answer. If the pick does not show up, lock it again." : (e as Error).message);
       void load().catch(() => {}); // Not awaited: the turn's clock is running, and the lock is free again.
       return;
     }

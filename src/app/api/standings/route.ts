@@ -8,7 +8,7 @@ import { advanceRaceClock, daysRemaining, snapshotHours } from "@/lib/raceClock"
 import { sourceKey, type PriceAsset } from "@/lib/prices";
 import { percentGain } from "@/lib/valuation";
 import { logoUrlForSymbol } from "@/lib/logos";
-import { dayStartPrice, endedSession, lastSessionDay, playerToday, tradingDay, type QuoteSession } from "@/lib/todayChange";
+import { dayPrices, endedSession, lastSessionDay, playerToday, tradingDay, type QuoteSession } from "@/lib/todayChange";
 import {
   findBreakdownRow,
   historicalAssetIds,
@@ -123,7 +123,7 @@ export async function GET(req: NextRequest) {
         let possibleCorporateAction = false;
         let priceBasis: PriceBasis = "start";
         let previousClose: number | undefined;
-        let sessionClose: number | undefined;
+        let dayEndPrice: number | undefined;
         let hint: string | null = null;
         let lastSession: string | null = null;
         if (race.status === "running") {
@@ -145,16 +145,13 @@ export async function GET(req: NextRequest) {
           pricingStatus = quote.pricingStatus;
           possibleCorporateAction = quote.possibleCorporateAction;
           priceBasis = quote.priceBasis;
-          const session: QuoteSession = live && "price" in live ? live : {};
+          const session: QuoteSession & { sessionClose?: number } = live && "price" in live ? live : {};
           sessions.push({ type: position.asset.type, marketTime: session.marketTime, gmtOffset: session.gmtOffset });
-          previousClose = dayStartPrice({
+          ({ start: previousClose, end: dayEndPrice } = dayPrices({
             quote, session, startPrice, startedAt: race.startedAt, now: quotedAt,
             splits: actionLog?.appliedSplitsByPosition[key],
-          });
-          if (priceBasis === "live") {
-            lastSession = endedSession(session, quotedAt, now);
-            sessionClose = live && "price" in live ? live.sessionClose : undefined;
-          }
+          }));
+          if (priceBasis === "live") lastSession = endedSession(session, quotedAt, now);
           if (pricingStatus === "unpriced") {
             stale = true;
             // Successful quotes always match the ticker; a redirect arrives as a failure carrying the other symbol.
@@ -178,7 +175,7 @@ export async function GET(req: NextRequest) {
         const holding = { quantity, allocation, isMvp, startPrice, type: position.asset.type, side: position.side };
         const scored = { price: currentPrice, previousClose, pricingStatus, possibleCorporateAction, priceBasis };
         const valued = valuePosition(holding, scored);
-        const day = valuePosition(holding, { ...scored, price: sessionClose ?? currentPrice });
+        const day = valuePosition(holding, { ...scored, price: dayEndPrice ?? currentPrice });
         dayStart.push(previousClose === undefined ? null : valuePosition(holding, { ...scored, price: previousClose }).value);
         dayEnd.push(day.value);
         return {

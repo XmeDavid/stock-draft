@@ -283,7 +283,8 @@ async function getPricePoint(
   return {
     price: raw.price * rate.now,
     // A day's change runs between that day's own rates. On a Monday morning the day is still Friday,
-    // so Monday's rate move is part of the price and not of the change.
+    // so Monday's rate move is part of the price and not of the change. The rate's move on a day the
+    // exchange was closed is in no day's change: the quote does not say when the session before was.
     ...(raw.previousClose === undefined ? {} : { previousClose: raw.previousClose * from }),
     ...(to === rate.now ? {} : { sessionClose: raw.price * to }),
     ...(raw.quotedSymbol ? { quotedSymbol: raw.quotedSymbol } : {}),

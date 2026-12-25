@@ -152,13 +152,13 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ symbol, turnSeq }),
-        // The server refuses a pick whose check took over 15 seconds, so by now this one can no longer go through.
+        // The server refuses a pick whose check took over 15 seconds, so by now an answer is not coming.
         signal: AbortSignal.timeout(20_000),
       });
       if (response.ok) return await reload();
       reportError(((await response.json().catch(() => ({}))) as { error?: string }).error ?? `Pick failed (HTTP ${response.status})`);
     } catch {
-      reportError("The server did not answer. Check your connection and lock it again.");
+      reportError("The server did not answer. If your pick does not show up, check your connection and lock it again.");
     }
     // Not awaited: the turn's clock is running, and a slow reload must not keep the lock from the player.
     void reload();

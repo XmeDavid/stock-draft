@@ -3,7 +3,7 @@ import type { AppliedSplit, ResolvedQuote } from "@/lib/corporateActions";
 /**
  * Today's change is the value now minus the value at the previous close, with both sides
  * scored by `valuePosition`: the MVP counts double and stops at zero, a short is capped
- * both ways, cash does not move. This module only decides which price the day started at.
+ * both ways, cash does not move. This module only decides which prices the day started and ended at.
  */
 
 /** When the quote last traded, and how far its exchange is from UTC. Absent on feeds that do not say. */
@@ -24,39 +24,45 @@ const SPLIT_WINDOW_SEC = 36 * 60 * 60;
 const CLEAR_SPLIT = 1.5;
 
 /**
- * The price a holding's day started from, in today's share units, or undefined when unknown.
+ * The prices a holding's day runs between, in today's share units. The start is undefined when unknown.
  *
+ * - A session from before the race moved nothing in it: a Monday morning start still has the
+ *   last session's quotes. Both ends are then the price of now.
  * - The race's first session starts at the start price. The previous close is then from
  *   before the race, and that stays true over a weekend, so the test is the day of the
  *   quoted session at its exchange, not the day on the wall clock.
  * - On a split day the share count is already new. Feeds normally restate the previous
  *   close too; when this one has not, the close is divided by the split ratio.
  * - A holding without a live price has no known day.
+ * - A day that is over ends at the exchange rate of that day, not at the rate of now.
  *
  * `now` is when the quote was taken, for a feed that does not say when it last traded.
  */
-export function dayStartPrice({ quote, session, startPrice, startedAt, splits = [], now }: {
+export function dayPrices({ quote, session, startPrice, startedAt, splits = [], now }: {
   quote: ResolvedQuote;
-  session: QuoteSession;
+  session: QuoteSession & { sessionClose?: number };
   startPrice: number;
   startedAt: Date | null;
   splits?: AppliedSplit[];
   now: Date;
-}): number | undefined {
-  if (quote.priceBasis === "cash") return quote.price;
-  if (quote.pricingStatus !== "live") return undefined;
+}): { start: number | undefined; end: number } {
+  if (quote.priceBasis === "cash") return { start: quote.price, end: quote.price };
+  if (quote.pricingStatus !== "live") return { start: undefined, end: quote.price };
   const marketTime = session.marketTime ?? now.getTime() / 1000;
-  const day = (unixSec: number) => sessionDay(unixSec, session.gmtOffset);
-  if (startedAt && day(startedAt.getTime() / 1000) >= day(marketTime)) return startPrice > 0 ? startPrice : undefined;
+  const day = sessionDay(marketTime, session.gmtOffset);
+  const firstDay = startedAt ? sessionDay(startedAt.getTime() / 1000, session.gmtOffset) : "";
+  if (day < firstDay) return { start: quote.price, end: quote.price };
+  const end = session.sessionClose ?? quote.price;
+  if (day === firstDay) return { start: startPrice > 0 ? startPrice : undefined, end };
 
   const close = quote.previousClose;
-  if (close === undefined || !Number.isFinite(close) || close <= 0) return undefined;
+  if (close === undefined || !Number.isFinite(close) || close <= 0) return { start: undefined, end };
   const ratio = splits
     .filter((split) => split.date > marketTime - SPLIT_WINDOW_SEC)
     .reduce((product, split) => product * split.ratio, 1);
-  if (Math.max(ratio, 1 / ratio) < CLEAR_SPLIT || !(quote.price > 0)) return close;
-  const move = (from: number) => Math.abs(Math.log(quote.price / from));
-  return move(close / ratio) < move(close) ? close / ratio : close;
+  if (Math.max(ratio, 1 / ratio) < CLEAR_SPLIT || !(end > 0)) return { start: close, end };
+  const move = (from: number) => Math.abs(Math.log(end / from));
+  return { start: move(close / ratio) < move(close) ? close / ratio : close, end };
 }
 
 /**

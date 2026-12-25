@@ -8,6 +8,7 @@ import { advanceRaceClock, daysRemaining } from "@/lib/raceClock";
 import { getPrices, sourceKey, type PriceAsset, type PriceResult } from "@/lib/prices";
 import { percentGain, positionGainPct } from "@/lib/valuation";
 import { logoUrlForSymbol } from "@/lib/logos";
+import { dayStartPrice, lastSessionDay, playerToday, type QuoteSession } from "@/lib/todayChange";
 import {
   findBreakdownRow,
   historicalAssetIds,
@@ -183,6 +184,7 @@ export async function GET(req: NextRequest) {
   for (const snapshot of snapshots) latestSnapshotByPlayer.set(snapshot.playerId, snapshot);
   const capital = Number(race.startingCapital);
 
+  const now = new Date();
   const unsortedRows = players.map((player) => {
     const showMvp = canSee(player.id);
     const latestSnapshot = latestSnapshotByPlayer.get(player.id);
@@ -191,6 +193,9 @@ export async function GET(req: NextRequest) {
     const orderedPositions = player.positions.filter((position) => showMvp || position.side !== "short").sort(
       (a, b) => (a.pickIndex ?? Number.MAX_SAFE_INTEGER) - (b.pickIndex ?? Number.MAX_SAFE_INTEGER)
     );
+    // Scores at the start of the day, for `todayChange`. Null when a holding's is unknown.
+    const dayStart: (number | null)[] = [];
+    const sessions: ({ type: string } & QuoteSession)[] = [];
     const positions = orderedPositions.map((position) => {
         const key = String(position.id);
         const assetIds = historicalAssetIds(position.assetId, actionLog?.lineageByPosition[key]);
@@ -222,7 +227,12 @@ export async function GET(req: NextRequest) {
           pricingStatus = quote.pricingStatus;
           possibleCorporateAction = quote.possibleCorporateAction;
           priceBasis = quote.priceBasis;
-          previousClose = quote.previousClose;
+          const session: QuoteSession = live && "price" in live ? live : {};
+          sessions.push({ type: position.asset.type, marketTime: session.marketTime, gmtOffset: session.gmtOffset });
+          previousClose = dayStartPrice({
+            quote, session, startPrice, startedAt: race.startedAt, now,
+            splits: actionLog?.appliedSplitsByPosition[key],
+          });
           if (pricingStatus === "unpriced") {
             stale = true;
             // Successful quotes always match the ticker; a redirect arrives as a failure carrying the other symbol.
@@ -243,10 +253,10 @@ export async function GET(req: NextRequest) {
         const quantity = Number(position.quantity ?? 0);
         const allocation = Number(position.allocation);
         const isMvp = showMvp && position.isMvp;
-        const valued = valuePosition(
-          { quantity, allocation, isMvp, startPrice, type: position.asset.type, side: position.side },
-          { price: currentPrice, previousClose, pricingStatus, possibleCorporateAction, priceBasis },
-        );
+        const holding = { quantity, allocation, isMvp, startPrice, type: position.asset.type, side: position.side };
+        const scored = { price: currentPrice, previousClose, pricingStatus, possibleCorporateAction, priceBasis };
+        const valued = valuePosition(holding, scored);
+        dayStart.push(previousClose === undefined ? null : valuePosition(holding, { ...scored, price: previousClose }).value);
         return {
           positionId: position.id,
           assetId: position.assetId,
@@ -283,6 +293,10 @@ export async function GET(req: NextRequest) {
       color: player.color,
       currentValue,
       gainPct: capital > 0 ? percentGain(currentValue, capital) : 0,
+      // A change that carries the doubled MVP or the short would give them away before the reveal.
+      ...(race.status === "running" && showMvp
+        ? { ...playerToday(positions.map(({ value }, index) => ({ value, dayStartValue: dayStart[index] }))), lastSession: lastSessionDay(sessions, now) }
+        : { todayChange: null, todayPct: null, lastSession: null }),
       ...(showMvp ? { stale } : {}),
       positions,
     };

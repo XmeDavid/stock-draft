@@ -98,7 +98,7 @@ export default function StandingsSection({ history, players, startingCapital, cu
           />
         </div>
       </div>
-      <Leaderboard players={players} currency={currency} onOpenChange={setOpenId} />
+      <Leaderboard players={players} currency={currency} live={raceStatus === "running"} onOpenChange={setOpenId} />
     </>
   );
 }

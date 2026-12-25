@@ -191,7 +191,10 @@ describe("fix 14: public standings hide MVP picks until the reveal", () => {
     try {
       vi.setSystemTime(new Date("2026-12-02T18:00:00Z"));
       Object.assign(mocks, { status: "running", shorts: 0, graceLockedMvp: true });
-      const raw = await (await GET(new NextRequest("http://localhost/api/standings?refresh=1"))).text();
+      const response = await (await GET(new NextRequest("http://localhost/api/standings?refresh=1"))).text();
+      // The day's change came later than master; everything else must still match it byte for byte.
+      const raw = response.replace(/"todayChange":null,"todayPct":null,"lastSession":null,/g, "");
+      expect(raw).not.toBe(response);
       expect(createHash("sha256").update(raw).digest("hex")).toBe("56c970b168231dac1790407fd9690d6ae2f7b968a3acae7aeb076dbccbc3be7a");
     } finally {
       vi.useRealTimers();

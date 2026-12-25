@@ -6,6 +6,7 @@ import DraftBoard, { useDraftFeed, type DraftState } from "@/components/DraftBoa
 import GameRules from "@/components/GameRules";
 import PickReveal from "@/components/PickReveal";
 import ProfilePanel from "@/components/ProfilePanel";
+import SecretsReveal from "@/components/SecretsReveal";
 import SeasonView, { type Standings } from "@/components/SeasonView";
 import { formatEuropeanDate, formatEuropeanDateTime } from "@/lib/dateFormat";
 
@@ -290,6 +291,7 @@ export default function Home() {
           onDone={dismissReveal}
         />
       )}
+      <SecretsReveal draft={draft} />
     </main>
   );
 }

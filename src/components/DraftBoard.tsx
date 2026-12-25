@@ -71,9 +71,11 @@ export function receiveDraft(draft: DraftState, previous: DraftState | null = nu
   return { ...draft, clockReceivedAt: receivedAt, localDeadline: Math.min(estimate, prior ?? Infinity) };
 }
 
-/** The same draft without a pick being checked. */
+/** The same draft without a pick being checked. Its time banks are from when that pick arrived, so that is their time. */
 function withoutCheck(draft: DraftState): DraftState {
-  return draft.clock?.pending ? { ...draft, clock: { ...draft.clock, pending: false, pendingSince: null } } : draft;
+  const { clock } = draft;
+  return clock?.pending
+    ? { ...draft, clock: { ...clock, pending: false, pendingSince: null, serverNow: clock.pendingSince ?? clock.serverNow } } : draft;
 }
 
 export function useDraftFeed() {

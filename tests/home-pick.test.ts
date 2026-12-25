@@ -64,6 +64,9 @@ it("gives the lock back as soon as a pick is refused, even while the page cannot
   await act(async () => answer.resolve(Response.json({ error: "BLUE already drafted" }, { status: 409 })));
   expect(container.textContent).toContain("BLUE already drafted");
   expect(container.textContent).not.toContain("Checking ticker…");
+  // The check cost time after all, in the clock and in the time bank alike.
+  const [left, bank] = container.textContent!.match(/\d\d:\d\d/g)!;
+  expect(bank).toBe(left);
   expect(button("Lock BLUE")!.matches(":disabled")).toBe(false);
 });
 

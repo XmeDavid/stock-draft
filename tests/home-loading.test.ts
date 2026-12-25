@@ -97,3 +97,21 @@ it("names the day of a held answer when a tab is shown again the next morning, u
   await act(async () => next.resolve(held("9:00")));
   expect(season()).toBe("9:00");
 });
+
+it("asks who is logged in when a tab is shown again during the season, and forgets what the last account typed", async () => {
+  const roster = [1, 2].map((id) => ({ id, name: `Seat ${id}`, username: `seat${id}`, strategy: "", color: "#123456" }));
+  answers["/api/draft"] = () => ({ ...draft("running"), roster, yourPlayerId: 1 });
+  await act(async () => root.render(createElement(Home)));
+  await act(async () => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === "Profile")!.click());
+  const password = () => container.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(password(), "secret of seat 1");
+    password().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(password().value).toBe("secret of seat 1");
+  answers["/api/draft"] = () => ({ ...draft("running"), roster, yourPlayerId: 2 });
+  await advance(5_000);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(container.textContent).toContain("logged in as Seat 2");
+  expect(password().value).toBe("");
+});

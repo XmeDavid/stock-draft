@@ -11,7 +11,7 @@ const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 let root: Root | undefined;
-let answer: Response;
+let answer: Response | Promise<Response>;
 let sent: [string, unknown][];
 beforeEach(() => {
   push.mockReset();
@@ -63,4 +63,28 @@ it.each([false, true])("keeps what was typed when a login is refused (sent befor
   expect(sent).toHaveLength(1);
   expect(document.body.textContent).toContain("Wrong username or password");
   expect(document.querySelector<HTMLInputElement>('input[placeholder="Username"]')!.value).toBe("seat1");
+});
+
+it("keeps what was corrected while an early login was still being refused", async () => {
+  const refusal = Promise.withResolvers<Response>();
+  answer = refusal.promise;
+  await showUnready(Login);
+  type("Username", "seat1");
+  type("Password", "typo");
+  send();
+  await ready(Login);
+  type("Password", "the right one");
+  await act(async () => refusal.resolve(Response.json({ error: "Wrong username or password" }, { status: 401 })));
+  expect(document.body.textContent).toContain("Wrong username or password");
+  expect(document.querySelector<HTMLInputElement>('input[placeholder="Password"]')!.value).toBe("the right one");
+});
+
+it("says so when an early admin login cannot reach the server", async () => {
+  const lost = Promise.withResolvers<Response>();
+  answer = lost.promise;
+  await showUnready(AdminLogin);
+  send();
+  await ready(AdminLogin);
+  await act(async () => lost.reject(new TypeError("Failed to fetch")));
+  expect(document.body.textContent).toContain("Failed to fetch");
 });

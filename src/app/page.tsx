@@ -113,7 +113,12 @@ export default function Home() {
       draft?.status === "drafting" ||
       draft?.status === "drafted" ||
       ((draft?.status === "running" || draft?.status === "finished") && !hasStandings);
-    if (!needsPoll) return;
+    if (!needsPoll) {
+      // The season's minute poll does not ask who is logged in, and another tab may have changed that.
+      const onReturn = () => { if (!document.hidden) void loadDraft().catch(() => {}); };
+      document.addEventListener("visibilitychange", onReturn);
+      return () => document.removeEventListener("visibilitychange", onReturn);
+    }
     // Until the race runs, a hidden tab must keep polling: the draft can start, or an undone pick
     // can reopen it, and it may be this player's turn.
     return pollEvery(() => loadDraft().catch(() => {}), draft?.status === "registration" ? 3000 : 2000,

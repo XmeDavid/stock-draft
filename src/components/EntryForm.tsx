@@ -7,9 +7,9 @@ export default function EntryForm({ onSend, children }: { onSend: () => Promise<
 
   /** React holds a submit made before the page was ready and passes it here. */
   async function sendEarly() {
-    // It also empties the fields after an action, even a refused one. Let that put back what was typed.
-    for (const field of form.current!.querySelectorAll("input")) field.defaultValue = field.value;
     await onSend();
+    // React now empties the fields, also when the server refused. Let that put back what is in them.
+    for (const field of form.current?.querySelectorAll("input") ?? []) field.defaultValue = field.value;
   }
 
   return (

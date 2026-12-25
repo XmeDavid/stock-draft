@@ -28,3 +28,26 @@ it("shows the whole season when the race finishes while one day of it is on scre
     await act(async () => root.unmount());
   }
 });
+
+it("keeps the range tapped last when an earlier one answers or fails later", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const tap = (label: string) => act(async () => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label)!.click());
+  const week = [{ time: 7 }];
+  try {
+    for (const late of [Response.json({ history: [{ time: 1 }], degraded: false }), new Response(null, { status: 502 })]) {
+      const day = Promise.withResolvers<Response>();
+      vi.stubGlobal("fetch", async (url: string) => url.endsWith("1d") ? day.promise : Response.json({ history: week, degraded: false }));
+      await act(async () => root.render(createElement(StandingsSection,
+        { key: late.status, history: [], players: [], startingCapital: 1000, currency: "USD", raceStatus: "running" })));
+      await tap("1D");
+      await tap("1W");
+      await act(async () => day.resolve(late));
+      expect(shown).toMatchObject({ history: week, timeRange: "1w" });
+      expect(container.textContent).not.toContain("unavailable");
+    }
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

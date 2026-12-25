@@ -10,12 +10,17 @@ export default function AdminLogin() {
   const router = useRouter();
 
   async function submit() {
-    const res = await fetch("/api/admin/login", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: password.current!.value }),
-    });
-    if (res.ok) router.push("/admin");
-    else setError(((await res.json()) as { error?: string }).error ?? "Login failed");
+    setError("");
+    try {
+      const res = await fetch("/api/admin/login", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: password.current!.value }),
+      });
+      if (res.ok) router.push("/admin");
+      else setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Login failed");
+    } catch (err) {
+      setError(String(err));
+    }
   }
 
   return (

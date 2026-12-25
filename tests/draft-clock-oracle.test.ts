@@ -86,8 +86,8 @@ describe("independent draft timeline", () => {
     expect(model.deadline()).toBe(317);
   });
 
-  it.each(draftSeeds)("preserves independent accounting and snake invariants for seed %i", (seed) => {
-    const { input, actions } = scriptedDraft(seed);
+  it.each([false, true].flatMap((undos) => draftSeeds.map((seed) => ({ seed, undos }))))("preserves independent accounting and snake invariants for seed $seed (undos: $undos)", ({ seed, undos }) => {
+    const { input, actions } = scriptedDraft(seed, { undos });
     const model = new DraftTimeline(input);
     let wall = input.now;
     let activeMs = 0;
@@ -111,6 +111,10 @@ describe("independent draft timeline", () => {
         assert.ok(slot > lastSlot);
         lastSlot = slot;
       }
+      if (action.type === "undo" && rejection === null) {
+        paused = true;
+        lastSlot = model.turn?.phase === "main" ? model.turn.slot - 1 : lastSlot;
+      }
       if (action.type === "advance") {
         const frame = () => [model.turn, model.issued, model.accounts, model.pending, model.ledger.length, model.pausedAt];
         const saved = JSON.parse(JSON.stringify(frame()));
@@ -120,7 +124,7 @@ describe("independent draft timeline", () => {
       if (initialBank !== null) {
         let charged = 0;
         for (const [seat, account] of model.accounts.entries()) {
-          assert.ok(account.bankMs! >= 0 && account.bankMs! <= before[seat].bankMs!);
+          assert.ok(account.bankMs! >= 0 && account.bankMs! <= (action.type === "undo" ? initialBank : before[seat].bankMs!));
           charged += initialBank - account.bankMs! + account.overtimeMs;
         }
         assert.ok(charged <= activeMs, `charged ${charged} ms for only ${activeMs} ms of active wall time`);

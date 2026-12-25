@@ -1,5 +1,5 @@
 import { DraftTimeline, type Action } from "./draftClockOracle";
-import { draft, pause, pick, poll, release, reserve, resume } from "./draftClockScenarios";
+import { draft, pause, pick, poll, release, reserve, resume, undo } from "./draftClockScenarios";
 
 export const draftSeeds = Array.from({ length: 500 }, (_, index) => 20_271_202 + index);
 
@@ -12,8 +12,10 @@ function mulberry32(seed: number) {
   };
 }
 
-export function scriptedDraft(seed: number) {
+/** `undos` mixes undo events in from their own random stream, so scripts without them stay as they were. */
+export function scriptedDraft(seed: number, { undos = false } = {}) {
   const random = mulberry32(seed);
+  const undoRandom = mulberry32(~seed);
   const integer = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   const seats = random() < 0.5 ? integer(1, 2) : integer(3, 8);
   const order = Array.from({ length: seats }, (_, seat) => 101 + seat * 17);
@@ -39,6 +41,26 @@ export function scriptedDraft(seed: number) {
   };
 
   const quota = order.length * input.picksPerPlayer;
+  const undoSome = () => {
+    const wait = () => Math.floor(undoRandom() * 40);
+    if (model.turn) {
+      if (undoRandom() < 0.3) send(undo(now));
+      const end = model.deadline();
+      if (undoRandom() < 0.3 && (end === null || now <= end)) {
+        send(reserve(model.turn.playerId, now, 25));
+        send(pause(now));
+        send(undo(now + 24));
+        send(undoRandom() < 0.5 ? release(now) : poll(now + 1));
+      } else send(pause(now + wait()));
+    }
+    // Mostly one mistake; sometimes everything back to the first pick, and one more.
+    const times = undoRandom() < 0.8 ? 1 + Math.floor(undoRandom() * 3) : quota + 1;
+    for (let time = 0; time < times && (time === 0 || model.pickLog().length > 0 || undoRandom() < 0.5); time++) {
+      const owner = model.turn?.playerId;
+      send(undo(now + wait()));
+      if (owner !== undefined && owner === model.turn?.playerId) send(pick(owner, now, { stale: true }));
+    }
+  };
   for (let attempt = 0; model.turn && attempt < 2 * quota; attempt++) {
     if (model.pausedAt !== null) send(resume(now + integer(1, 50)));
     const owner = model.turn.playerId;
@@ -46,6 +68,10 @@ export function scriptedDraft(seed: number) {
     if (end !== null && now > end) {
       const settle = random() < 0.5 ? pause : poll;
       send(settle(Math.max(now, end + grace)));
+      continue;
+    }
+    if (undos && undoRandom() < 0.12) {
+      undoSome();
       continue;
     }
     if (model.issued > 1 && random() < 0.16) {
@@ -103,11 +129,18 @@ export function scriptedDraft(seed: number) {
     }
   }
 
-  for (let attempt = 0; model.turn && attempt < quota + order.length + 2; attempt++) {
-    if (model.pausedAt !== null) send(resume(now));
-    const end = model.deadline();
-    if (end !== null && now > end) send(poll(Math.max(now, end + grace)));
-    else send(pick(model.turn.playerId, now));
+  const finish = () => {
+    for (let attempt = 0; model.turn && attempt < quota + order.length + 2; attempt++) {
+      if (model.pausedAt !== null) send(resume(now));
+      const end = model.deadline();
+      if (end !== null && now > end) send(poll(Math.max(now, end + grace)));
+      else send(pick(model.turn.playerId, now));
+    }
+  };
+  finish();
+  if (undos && !model.turn) {
+    undoSome();
+    finish();
   }
   if (model.turn) throw Error(`Seed ${seed}: draft did not terminate with willing pickers`);
   return { input, clockInput, actions };

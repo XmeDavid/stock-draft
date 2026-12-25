@@ -1,9 +1,9 @@
 import { randomInt } from "node:crypto";
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, or } from "drizzle-orm";
 import { assets, players, positions, races } from "@db/schema";
 import { getDb, type AppDb } from "@/lib/db";
 import {
-  advanceClock, applyPick, ClockError, createClock, pauseClock, releasePick, reservePick, resumeClock, type DraftClock,
+  advanceClock, applyPick, ClockError, createClock, pauseClock, releasePick, reservePick, resumeClock, undoPick, type DraftClock,
 } from "@/lib/draftClock";
 import { ACTION_LOG_SYMBOL, tickerKey } from "@/lib/corporateActions";
 import { findDraftedIssuer } from "@/lib/issuer";
@@ -220,5 +220,31 @@ export async function setDraftPaused(paused: boolean) {
     const draftClock = paused ? pauseClock(clock, now) : resumeClock(clock, now);
     if (draftClock !== race.draftClock) await tx.update(races).set({ draftClock }).where(eq(races.id, 1));
     return { paused: draftClock.pausedAt !== null };
+  });
+}
+
+/** Takes back pick `pickIndex` while it is still the last one, and leaves the draft paused at the moment it was made. */
+export async function undoLastPick(pickIndex: number): Promise<{ pickIndex: number; playerId: number }> {
+  return getDb().transaction(async tx => {
+    const race = await lockRace(tx);
+    if (race.status !== "drafting" && race.status !== "drafted") {
+      throw httpError(`Picks cannot be undone now (status: ${race.status})`, 409);
+    }
+    if (race.currentPickIndex !== pickIndex + 1) throw httpError("That is no longer the last pick. Check the board and try again.", 409);
+    const [locked] = await tx.select({ id: positions.id }).from(positions)
+      .where(or(eq(positions.isMvp, true), eq(positions.side, "short"))).limit(1);
+    if (locked) throw httpError("Picks are final once anyone has locked an MVP or a short", 409);
+
+    const now = Date.now();
+    const clock = race.status === "drafting" ? pickingClock(race, now) : race.draftClock as DraftClock | null;
+    if (!clock) throw new ClockError("no_history");
+    const draftClock = undoPick(clock, now);
+    const { playerId } = draftClock.turn!;
+    const removed = await tx.delete(positions)
+      .where(and(eq(positions.pickIndex, pickIndex), eq(positions.side, "long"), eq(positions.playerId, playerId)))
+      .returning({ id: positions.id });
+    if (removed.length !== 1) throw httpError("The board and the draft clock disagree about the last pick. Nothing was changed.", 409);
+    await tx.update(races).set({ status: "drafting", currentPickIndex: pickIndex, draftClock }).where(eq(races.id, 1));
+    return { pickIndex, playerId };
   });
 }

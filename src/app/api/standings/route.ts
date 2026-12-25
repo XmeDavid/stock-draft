@@ -28,6 +28,7 @@ import {
   recoverPunctuation,
 } from "@/lib/applyCorporateActions";
 import { readQuoteCache, writeQuoteCache } from "@/lib/quoteCache";
+import { joinNames, placesFor } from "@/lib/places";
 import { profileSeriesKey, withPortfolioBaseline, withReturnBaseline } from "@/lib/profileHistory";
 import {
   buildWeeklyMatchups,
@@ -391,7 +392,7 @@ export async function GET(req: NextRequest) {
         enrichedPlayers.map(({ id, name }) => ({ id, name })),
         points,
         race.startedAt,
-        through, hasShorts
+        through, hasShorts, capital
       )
     : [];
   const matchupTable = enrichedPlayers.map((player) => {
@@ -411,18 +412,23 @@ export async function GET(req: NextRequest) {
 
   const awards: Award[] = [];
   if (race.status === "finished" && enrichedPlayers.length > 0) {
-    const champion = enrichedPlayers[0];
-    awards.push({ title: "Portfolio Champion", player: champion.name, detail: formatPct(champion.gainPct) });
-    const everyPick = enrichedPlayers.flatMap((player) => player.positions.filter((position) => !hasShorts || (position.side !== "short" && position.pickIndex !== null))
-      .map((position) => ({ player, position })));
-    const best = [...everyPick].sort((a, b) => b.position.gainPct - a.position.gainPct)[0];
-    const worst = [...everyPick].sort((a, b) => a.position.gainPct - b.position.gainPct)[0];
-    if (best) awards.push({
-      title: "Best Pick",
-      player: best.player.name,
-      detail: `${best.position.symbol} · ${formatPct(best.position.gainPct)}`,
-    });
-    if (worst) awards.push({ title: "Wooden Spoon", player: worst.player.name, detail: `${worst.position.symbol} · ${formatPct(worst.position.gainPct)}` });
+    // Level results share an award; nobody is put first by their place in a list.
+    const names = (rows: { id: number; name: string }[]) =>
+      joinNames([...new Map(rows.map((player) => [player.id, player.name])).values()]);
+    const champions = placesFor(enrichedPlayers, (player) => player.currentValue)[0].rows;
+    awards.push({ title: "Portfolio Champion", player: names(champions), detail: formatPct(champions[0].gainPct) });
+    const everyPosition = enrichedPlayers.flatMap((player) => player.positions.map((position) => ({ player, position })));
+    const everyPick = everyPosition.filter(({ position }) => !hasShorts || (position.side !== "short" && position.pickIndex !== null));
+    const awardFor = (title: string, rows: typeof everyPosition, note = "") => {
+      const symbols = [...new Set(rows.map(({ position }) => position.symbol.split("~")[0]))].join(", ");
+      awards.push({ title, player: names(rows.map(({ player }) => player)), detail: `${note}${symbols} · ${formatPct(rows[0].position.gainPct)}` });
+    };
+    const best = placesFor(everyPick, ({ position }) => position.gainPct)[0];
+    const worst = placesFor(everyPick, ({ position }) => -position.gainPct)[0];
+    if (best) awardFor("Best Pick", best.rows);
+    if (worst) awardFor("Wooden Spoon", worst.rows);
+    const bestShort = placesFor(everyPosition.filter(({ position }) => position.side === "short"), ({ position }) => position.gainPct)[0];
+    if (bestShort) awardFor("Best Short", bestShort.rows, bestShort.rows[0].position.gainPct <= -0.005 ? "Lost the least: " : "");
 
     const returnsByPlayer = new Map<number, number[]>();
     for (const player of enrichedPlayers) {
@@ -430,15 +436,20 @@ export async function GET(req: NextRequest) {
       const returns = values.slice(1).flatMap((value, index) => !hasShorts || values[index] > 0 ? [percentGain(value, values[index])] : []);
       returnsByPlayer.set(player.id, returns);
     }
-    const consistent = [...enrichedPlayers]
-      .filter((player) => (returnsByPlayer.get(player.id)?.length ?? 0) > 0)
-      .sort((a, b) =>
-        standardDeviation(returnsByPlayer.get(a.id) ?? []) - standardDeviation(returnsByPlayer.get(b.id) ?? [])
-      )[0];
-    if (consistent) awards.push({ title: "Steadiest Hands", player: consistent.name, detail: "Lowest day-to-day volatility" });
+    const steadiest = placesFor(
+      enrichedPlayers.filter((player) => (returnsByPlayer.get(player.id)?.length ?? 0) > 0),
+      (player) => -standardDeviation(returnsByPlayer.get(player.id) ?? []), 1e-9,
+    )[0];
+    if (steadiest) awards.push({ title: "Steadiest Hands", player: names(steadiest.rows), detail: "Lowest day-to-day volatility" });
 
-    const matchupWinner = matchupTable.find((player) => player.wins + player.draws + player.losses > 0);
-    if (matchupWinner) awards.push({ title: "Head-to-Head Champion", player: matchupWinner.name, detail: `${matchupWinner.points} points` });
+    const matchupWinners = placesFor(
+      matchupTable.filter((row) => row.wins + row.draws + row.losses > 0), (row) => row.points * 1000 + row.wins,
+    )[0];
+    if (matchupWinners) awards.push({
+      title: "Head-to-Head Champion",
+      player: joinNames(matchupWinners.rows.map((row) => row.name)),
+      detail: `${matchupWinners.rows[0].points} points`,
+    });
   }
 
   // History series are keyed by player id: display names are not unique.

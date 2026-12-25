@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Chart from "@/components/Chart";
 import Leaderboard from "@/components/Leaderboard";
 
@@ -24,12 +24,14 @@ function writeRangeCache(cache: RangeCache, range: Range, data: IntradayData) {
   cache.set(range, { at: Date.now(), data });
 }
 
-export default function StandingsSection({ history, players, startingCapital, currency, raceStatus }: {
+export default function StandingsSection({ history, players, startingCapital, currency, raceStatus, children }: {
   history: Record<string, number | string>[];
   players: Parameters<typeof Leaderboard>[0]["players"];
   startingCapital: number;
   currency: string;
   raceStatus: string;
+  /** The other season panels. They follow the leaderboard; a finished race puts its chart after them. */
+  children?: ReactNode;
 }) {
   const [openId, setOpenId] = useState<number | null>(null);
   const [hoverId, setHoverId] = useState<number | null>(null);
@@ -62,9 +64,9 @@ export default function StandingsSection({ history, players, startingCapital, cu
   const intradayReady = range !== "all" && intraday?.range === range;
   const loadingRange = range !== "all" && !intradayReady;
 
-  return (
-    <>
+  const chart = (
       <div>
+        {raceStatus === "finished" && <h2 className="mb-2 text-lg font-bold">Day by day</h2>}
         {raceStatus === "running" && (
           <div className="mb-2 flex items-center justify-end gap-1">
             {rangeError && <span className="mr-2 text-xs text-amber-500">Intraday data unavailable right now</span>}
@@ -98,7 +100,14 @@ export default function StandingsSection({ history, players, startingCapital, cu
           />
         </div>
       </div>
+  );
+
+  return (
+    <>
+      {raceStatus !== "finished" && chart}
       <Leaderboard players={players} currency={currency} live={raceStatus === "running"} onOpenChange={setOpenId} />
+      {children}
+      {raceStatus === "finished" && chart}
     </>
   );
 }

@@ -3,6 +3,7 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --border-soft: var(--color-gray-200);
 }
 
 @theme inline {
@@ -16,6 +17,26 @@
   :root {
     --background: #0a0a0a;
     --foreground: #ededed;
+    --border-soft: var(--color-gray-800);
+  }
+}
+
+/* Tailwind v4 draws a bare `border` in the text colour. These are defaults only: any border colour utility wins. */
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--border-soft);
+  }
+
+  /* A control's outline has to stand out at 3:1 (WCAG 1.4.11). This grey does on both backgrounds. */
+  button,
+  input,
+  select,
+  textarea {
+    border-color: var(--color-gray-500);
   }
 }
 

@@ -44,6 +44,10 @@ export async function GET(req: NextRequest) {
     asset.priceSource === "yahoo" && asset.symbol.includes("~") ? asset.sourceId : asset.symbol]));
   const yourMvp = mvpPositions.find((row) => row.position.playerId === yourPlayerId);
   const clock = race.draftClock ? clockView(race.draftClock as DraftClock, now) : null;
+  // The draft runs on the settings its clock was created with. A race past registration without a clock was untimed.
+  const { bankMs, overtimeShotMs } = (race.draftClock as DraftClock | null)?.config ?? { bankMs: null, overtimeShotMs: 0 };
+  const [bankSeconds, shotSeconds] = race.status === "registration"
+    ? [race.draftBankSeconds, race.overtimeShotSeconds] : [(bankMs ?? 0) / 1000, overtimeShotMs / 1000];
   const currentPlayerId = race.status !== "drafting" ? null
     : clock ? clock.currentPlayerId : order.length ? turnFor(order, race.currentPickIndex) : null;
 
@@ -61,6 +65,9 @@ export async function GET(req: NextRequest) {
     yourTurn: !clock?.paused && yourPlayerId !== null && yourPlayerId === currentPlayerId,
     picksPerPlayer: race.picksPerPlayer,
     perPickAmount: Number(race.perPickAmount),
+    // Both null in an untimed draft.
+    draftBankSeconds: bankSeconds || null,
+    overtimeShotSeconds: bankSeconds ? shotSeconds : null,
     scheduledStartAt: race.scheduledStartAt?.toISOString() ?? null,
     endAt: race.endAt?.toISOString() ?? null,
     daysRemaining: daysRemaining(race.endAt),

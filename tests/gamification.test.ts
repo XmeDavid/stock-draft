@@ -59,6 +59,78 @@ describe("gamification", () => {
   });
 });
 
+describe("weekly returns across week boundaries", () => {
+  const ana = { id: 1, name: "Ana" };
+  const bo = { id: 2, name: "Bo" };
+  const startedAt = new Date("2026-08-03T13:30:00Z");
+  const series = (playerId: number, values: [string, number][]) =>
+    values.map(([date, totalValue]) => ({ playerId, date: new Date(date), totalValue }));
+  const steady = (dates: string[]) => series(bo.id, dates.map((date) => [date, 10000]));
+  const weeks = (points: ReturnType<typeof series>, through: string) =>
+    buildWeeklyMatchups([ana, bo], points, startedAt, new Date(through));
+  /** Total growth factor from a player's weekly returns, skipping weeks without one. */
+  const compounded = (returns: (number | null)[]) =>
+    returns.reduce<number>((total, value) => total * (1 + (value ?? 0) / 100), 1);
+
+  it("counts the move from the previous week's last snapshot, which can decide the week", () => {
+    const [first, second, third] = weeks([
+      ...series(1, [["2026-08-03", 10000], ["2026-08-07", 10000], ["2026-08-10", 12000], ["2026-08-14", 12000], ["2026-08-17", 9000], ["2026-08-21", 9900]]),
+      ...series(2, [["2026-08-03", 10000], ["2026-08-07", 10100], ["2026-08-10", 10100], ["2026-08-14", 10605], ["2026-08-17", 10605], ["2026-08-21", 10605]]),
+    ], "2026-08-24T00:00:00Z");
+
+    expect(first.returnA).toBeCloseTo(0);
+    expect(first.returnB).toBeCloseTo(1);
+    expect(first.winnerId).toBe(bo.id);
+    // Inside week 2 alone Bo leads 5% to 0%; Ana's weekend jump wins it.
+    expect(second.returnA).toBeCloseTo(20);
+    expect(second.returnB).toBeCloseTo(5);
+    expect(second.winnerId).toBe(ana.id);
+    // Inside week 3 alone Ana leads 10% to 0%; the weekend drop loses it.
+    expect(third.returnA).toBeCloseTo(-17.5);
+    expect(third.returnB).toBeCloseTo(0);
+    expect(third.winnerId).toBe(bo.id);
+  });
+
+  it("needs only one snapshot inside a week that has an earlier one", () => {
+    const [first, second] = weeks([
+      ...series(1, [["2026-08-03", 10000], ["2026-08-12", 10300]]),
+      ...steady(["2026-08-03", "2026-08-07", "2026-08-12"]),
+    ], "2026-08-17T00:00:00Z");
+    // A lone first snapshot has nothing to be compared with.
+    expect(first).toMatchObject({ returnA: null, returnB: 0, winnerId: null });
+    expect(second.returnA).toBeCloseTo(3);
+    expect(second.winnerId).toBe(ana.id);
+  });
+
+  it("gives an empty week no result and its move to the next week with a snapshot", () => {
+    const [, second, third] = weeks([
+      ...series(1, [["2026-08-03", 10000], ["2026-08-07", 11000], ["2026-08-19", 12100]]),
+      ...steady(["2026-08-03", "2026-08-07", "2026-08-19"]),
+    ], "2026-08-24T00:00:00Z");
+    expect(second).toMatchObject({ returnA: null, returnB: null, winnerId: null, complete: true });
+    expect(third.returnA).toBeCloseTo(10);
+    expect(third.winnerId).toBe(ana.id);
+  });
+
+  it("compounds to the first-to-last return with gaps, duplicates, unsorted input and unequal coverage", () => {
+    const matchups = weeks([
+      ...series(1, [
+        ["2026-08-26", 9300], ["2026-08-03T18:00:00Z", 10400], ["2026-08-10", 9900], ["2026-08-03T08:00:00Z", 10000],
+        ["2026-08-31", 12500], ["2026-08-09", 10700], ["2026-08-26", 9300], ["2026-08-16T23:59:59Z", 10900],
+      ]),
+      // Joins in week 2 with the same snapshot listed twice, and misses week 4.
+      ...series(2, [["2026-09-02", 9000], ["2026-08-12", 8000], ["2026-08-12", 8000], ["2026-08-17", 8800]]),
+    ], "2026-09-06T23:00:00Z");
+    const returnsA = matchups.map((matchup) => matchup.returnA);
+    const returnsB = matchups.map((matchup) => matchup.returnB);
+
+    expect(returnsA.map((value) => value === null)).toEqual([false, false, true, false, false]);
+    expect(returnsB.map((value) => value === null)).toEqual([true, true, false, true, false]);
+    expect(compounded(returnsA)).toBeCloseTo(12500 / 10000, 10);
+    expect(compounded(returnsB)).toBeCloseTo(9000 / 8000, 10);
+  });
+});
+
 describe("matchup schedule helpers", () => {
   it("counts weeks from the start date's UTC midnight", () => {
     const startedAt = new Date("2026-09-01T08:00:00Z");

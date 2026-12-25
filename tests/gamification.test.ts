@@ -131,6 +131,42 @@ describe("weekly returns across week boundaries", () => {
   });
 });
 
+describe("week 1 of a race with shorts", () => {
+  const players = [{ id: 1, name: "Ana" }, { id: 2, name: "Bo" }];
+  const startedAt = new Date("2027-01-04T15:30:00Z");
+  // The daily snapshot replaced the opening one, so the first row already holds the first day's move.
+  const points = [
+    [1, "2027-01-04", 10500], [1, "2027-01-08", 10500], [1, "2027-01-15", 10710],
+    [2, "2027-01-04", 9900], [2, "2027-01-08", 10098], [2, "2027-01-15", 10098],
+  ].map(([playerId, date, totalValue]) => ({ playerId: Number(playerId), date: new Date(date), totalValue: Number(totalValue) }));
+  const weeks = (hasShorts: boolean, capital?: number, rows = points) =>
+    buildWeeklyMatchups(players, rows, startedAt, new Date("2027-01-18T00:00:00Z"), hasShorts, capital);
+
+  it("counts the first day's move from the starting capital, which can decide the week", () => {
+    const [first, second] = weeks(true, 10000);
+    expect(first.returnA).toBeCloseTo(5);
+    expect(first.returnB).toBeCloseTo(0.98);
+    expect(first.winnerId).toBe(1);
+    // Later weeks still start from the last snapshot before them.
+    expect(second.returnA).toBeCloseTo(2);
+    expect(second.returnB).toBeCloseTo(0);
+  });
+
+  it("has a result from the first day's snapshot alone", () => {
+    const [first] = weeks(true, 10000, points.filter(({ date }) => date.getUTCDate() === 4));
+    expect(first).toMatchObject({ winnerId: 1 });
+    expect(first.returnA).toBeCloseTo(5);
+    expect(first.returnB).toBeCloseTo(-1);
+  });
+
+  it("leaves a race without shorts exactly as it was, capital or not", () => {
+    expect(weeks(false, 10000)).toEqual(weeks(false));
+    expect(weeks(false, 10000)[0]).toMatchObject({ returnA: 0, winnerId: 2 });
+    const lone = points.filter(({ date }) => date.getUTCDate() === 4);
+    expect(weeks(false, 10000, lone)[0]).toMatchObject({ returnA: null, returnB: null });
+  });
+});
+
 describe("matchup schedule helpers", () => {
   it("counts weeks from the start date's UTC midnight", () => {
     const startedAt = new Date("2026-09-01T08:00:00Z");

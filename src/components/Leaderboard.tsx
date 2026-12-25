@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import AssetLogo from "@/components/AssetLogo";
 import PlayerHistory from "@/components/PlayerHistory";
+import { placesFor } from "@/lib/places";
 
 export type Position = {
   positionId: number;
@@ -51,9 +52,9 @@ export type Player = {
 };
 
 const clean = (n: number) => Math.abs(n) < 0.005 ? 0 : n;
-const fmt = (n: number, d = 2) => clean(n).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
-const signed = (n: number, unit = "%") => `${clean(n) >= 0 ? "+" : ""}${fmt(n)}${unit}`;
-const tone = (n: number) => clean(n) > 0
+export const fmt = (n: number, d = 2) => clean(n).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+export const signed = (n: number, unit = "%") => `${clean(n) >= 0 ? "+" : ""}${fmt(n)}${unit}`;
+export const tone = (n: number) => clean(n) > 0
   ? "text-green-700 dark:text-green-500"
   : clean(n) < 0 ? "text-red-700 dark:text-red-400" : "text-gray-500 dark:text-gray-400";
 
@@ -235,6 +236,9 @@ export default function Leaderboard({ players, currency, live = true, onOpenChan
   // One weekday for the column when everyone's numbers are from the same past session.
   const sharedSession = players.length > 0 && players.every((p) => p.lastSession === players[0].lastSession) ? players[0].lastSession : null;
 
+  // A final table gives level players the same place; a running one keeps counting rows.
+  const finalPlace = new Map(live ? [] : placesFor(players, (p) => p.currentValue).flatMap(({ place, rows }) => rows.map((p) => [p.id, place])));
+
   return (
     <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-950/70">
       <div className={`${columns(live)} border-b border-gray-200 bg-gray-50 px-4 py-2 text-xs font-bold uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:bg-gray-900`}>
@@ -268,8 +272,8 @@ export default function Leaderboard({ players, currency, live = true, onOpenChan
             }}
           >
             <span className="leading-tight">
-              <span className="block text-lg font-black leading-6">{i + 1}</span>
-              {p.rankMovement !== 0 && (
+              <span className="block text-lg font-black leading-6">{finalPlace.get(p.id) ?? i + 1}</span>
+              {live && p.rankMovement !== 0 && (
                 <span className={`block text-xs font-bold ${tone(p.rankMovement)}`} title="Places moved since the previous day">
                   <span aria-hidden>{p.rankMovement > 0 ? "↑" : "↓"}{Math.abs(p.rankMovement)}</span>
                   <span className="sr-only">{p.rankMovement > 0 ? "up" : "down"} {Math.abs(p.rankMovement)}</span>

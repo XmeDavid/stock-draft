@@ -6,6 +6,7 @@ export type SnapshotPoint = {
 
 // Rankings, portfolio achievements and matchups include short P&L in totalValue.
 // Pick awards, pick achievements and draft personality judge only drafted longs, not shorts or spare cash.
+// Best Short judges only shorts, by their own profit or loss.
 // An interval starting at zero or below has no meaningful percentage return for matchups or volatility.
 
 export type MatchupPlayer = { id: number; name: string };
@@ -87,6 +88,7 @@ export function buildWeeklyMatchups(
   startedAt: Date,
   through: Date,
   hasShorts = true,
+  startingCapital?: number,
 ): WeeklyMatchup[] {
   const seasonStart = new Date(`${startedAt.toISOString().slice(0, 10)}T00:00:00.000Z`);
   const currentWeek = matchupWeek(startedAt, through);
@@ -109,10 +111,15 @@ export function buildWeeklyMatchups(
         const last = rows.at(-1);
         if (!last || last.date.getTime() < start) return null;
         // Measure from the last snapshot before the week, so the move into its first snapshot counts.
-        // Without one (week 1) the first snapshot is the base, and it needs a later one to compare with.
-        const base = rows.findLast((point) => point.date.getTime() < start) ?? rows[0];
-        if (base.date.getTime() === last.date.getTime() || (hasShorts && base.totalValue <= 0)) return null;
-        return ((last.totalValue - base.totalValue) / base.totalValue) * 100;
+        // Week 1 has none. Everyone starts at the starting capital, but the first day's snapshot replaces
+        // the opening one, so races with shorts measure from the capital itself. The 2026 race, without
+        // shorts, keeps its rule: the first snapshot is the base and needs a later one to compare with.
+        const before = rows.findLast((point) => point.date.getTime() < start);
+        const opening = hasShorts ? startingCapital : undefined;
+        const base = before?.totalValue ?? opening ?? rows[0].totalValue;
+        const onlyBase = !before && opening === undefined && rows[0].date.getTime() === last.date.getTime();
+        if (onlyBase || (hasShorts && base <= 0)) return null;
+        return ((last.totalValue - base) / base) * 100;
       };
       const returnA = returnFor(playerA.id);
       const returnB = returnFor(playerB.id);

@@ -25,13 +25,22 @@ it.each(["player lock", "admin lock", "phase change"])("removes a rejected short
   const render = (state: DraftState) => act(() => root.render(createElement(ShortPanel, { draft: state, onLock, admin: transition === "admin lock" })));
   try {
     await render(draft);
-    container.querySelector("select")!.value = "RIVAL";
-    await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    if (transition === "admin lock") {
+      container.querySelector("select")!.value = "RIVAL";
+      await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    } else {
+      const press = (text: string) => act(async () => [...container.querySelectorAll("button")].find((node) => node.textContent?.startsWith(text))!.click());
+      await press("RIVAL");
+      expect(onLock).not.toHaveBeenCalled();
+      await press("Lock RIVAL");
+      expect(onLock).toHaveBeenCalledWith(1, "RIVAL");
+    }
     expect(container.querySelector('[role="alert"]')?.textContent).toBe("Already locked");
     await render({ ...draft, status: transition === "phase change" ? "running" : "drafted",
       yourShortSymbol: "RIVAL", shortLockedCount: 1, shortPlayerIds: [1], shorts: [{ playerId: 1, targetPlayerId: 2, symbol: "RIVAL" }] });
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.textContent).toContain("shorted Player 2’s RIVAL");
+    if (transition === "player lock") expect(container.textContent).not.toContain("RIVAL");
+    else expect(container.textContent).toContain("shorted Player 2’s RIVAL");
     await render(draft);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   } finally { await act(() => root.unmount()); }

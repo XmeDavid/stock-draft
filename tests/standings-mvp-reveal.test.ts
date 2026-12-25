@@ -301,8 +301,8 @@ describe("shared reveal rule", () => {
     };
     const opponent = `${PLAYER_COOKIE}=${signToken({ playerId: 2 }, "test-secret")}`;
     const playerForm = await render(opponent);
-    expect(playerForm).toContain('<optgroup label="Ada">');
-    expect(playerForm).not.toMatch(/<optgroup label="Grace">|shorted/);
+    expect(playerForm).toMatch(/<\/span>Ada<\/summary>/);
+    expect(playerForm).not.toMatch(/Grace<\/summary>|shorted/);
     const adminForm = await render(`${SESSION_COOKIE}=${signSession("test-secret")}`, true);
     expect(adminForm).toContain("Target for Grace");
     expect(adminForm).not.toContain("Target for Ada");

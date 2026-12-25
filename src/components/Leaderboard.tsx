@@ -19,6 +19,8 @@ export type Position = {
   currentPrice: number;
   value: number;
   todayGainPct: number | null;
+  /** YYYY-MM-DD of the session `todayGainPct` is about; absent when it is today's. */
+  lastSession?: string | null;
   gainPct: number;
   marketGainPct: number;
   /** Absent from the public standings until every MVP is revealed. */
@@ -38,7 +40,7 @@ export type Player = {
   /** Value now against value at the previous close. Null when unknown, and once the race is over. */
   todayChange?: number | null;
   todayPct?: number | null;
-  /** YYYY-MM-DD of the session `todayChange` is about when no market has opened today, else null. */
+  /** YYYY-MM-DD of the session `todayChange` is about when no price is from today, else null. */
   lastSession?: string | null;
   stale?: boolean;
   rankMovement: number;
@@ -48,7 +50,6 @@ export type Player = {
   bestPick: Position | null;
   worstPick: Position | null;
   positions: Position[];
-  profileHistory: Record<string, number | string>[];
 };
 
 const clean = (n: number) => Math.abs(n) < 0.005 ? 0 : n;
@@ -117,6 +118,10 @@ function HoldingName({ pos, color, children }: { pos: Position; color: string; c
 function Holdings({ player: p, live }: { player: Player; live: boolean }) {
   const [sort, setSort] = useState<{ key: SortKey; direction: 1 | -1 }>({ key: "gainPct", direction: -1 });
   const today = p.lastSession ? weekday(p.lastSession) : "Today";
+  const dayOf = (pos: Position) => {
+    const day = pos.lastSession ?? (pos.type === "crypto" ? null : p.lastSession);
+    return day ? weekday(day) : "today";
+  };
 
   function sortBy(key: SortKey) {
     setSort((current) => current.key === key
@@ -176,7 +181,7 @@ function Holdings({ player: p, live }: { player: Player; live: boolean }) {
                   {live && (
                     <span className={`block text-xs ${tone(pos.todayGainPct ?? 0)}`}>
                       {pos.todayGainPct === null ? "—" : signed(pos.todayGainPct)}{" "}
-                      <span className="font-sans text-gray-500 dark:text-gray-400">{p.lastSession && pos.type !== "crypto" ? today : "today"}</span>
+                      <span className="font-sans text-gray-500 dark:text-gray-400">{dayOf(pos)}</span>
                     </span>
                   )}
                 </span>
@@ -257,7 +262,7 @@ export default function Leaderboard({ players, currency, live = true, onOpenChan
         const pct = p.todayPct ?? null;
         // The percentage is unknown when the day started at nothing; the money still is known.
         const todayText = change === null ? "—" : pct === null ? signed(change, "") : signed(pct);
-        const todayTitle = change === null ? UNKNOWN_TODAY : p.lastSession ? "No market has opened yet today. This is the last session's change." : "Change since the previous close";
+        const todayTitle = change === null ? UNKNOWN_TODAY : p.lastSession ? "There is no price from today yet. This is the last session's change." : "Change since the previous close";
         return (
         <div key={p.id} className="border-b border-gray-200 last:border-b-0 dark:border-gray-800">
           <button

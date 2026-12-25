@@ -88,8 +88,9 @@ npm run build
 
 ## Operational notes
 
-- Yahoo Finance supplies live quotes, with a short automatic cache and a manual
-  refresh control.
+- Yahoo Finance supplies live quotes. The page shows the saved quotes at once with
+  their time, and refreshes them in the background when they are over five minutes
+  old. "Refresh prices" waits for new ones.
 - Scheduled starts, daily snapshots, and race finishing catch up on the first
   request after their configured time.
 - Keep the web service at one replica. This friends-scale app does not need

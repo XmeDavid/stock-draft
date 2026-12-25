@@ -11,7 +11,7 @@ const position = (id: number, symbol: string, extra: Partial<Position> = {}): Po
   logoUrl: "", startPrice: 100, currentPrice: 110, value: 1100, todayGainPct: 1, gainPct: 10, marketGainPct: 10, side: "long", ...extra });
 const player = (id: number, currentValue: number, extra: Partial<Player> = {}): Player => ({ id, name: "Same Name", strategy: "", color: "#1795fa",
   currentValue, gainPct: 1, todayChange: 42.1, todayPct: 0.42, lastSession: null, rankMovement: 0, daysLed: 0, personality: "", achievements: [],
-  bestPick: null, worstPick: null, positions: [position(id * 10, "ACME")], profileHistory: [], ...extra });
+  bestPick: null, worstPick: null, positions: [position(id * 10, "ACME")], ...extra });
 
 let container: HTMLElement, root: Root;
 beforeEach(() => {
@@ -67,4 +67,15 @@ it("expands accessibly, sorts the phone list, and keeps every note on a holding"
   await act(() => sort.click());
   expect(items()[0]).toContain("ACME");
   expect(sort.getAttribute("aria-pressed")).toBe("true");
+});
+
+it("names the day of each holding on its own, so one open market does not turn another's last session into today", async () => {
+  await show([player(1, 3000, { positions: [
+    position(1, "OPEN"), position(2, "SHUT", { lastSession: "2026-12-24" }), position(3, "COIN", { type: "crypto", lastSession: "2026-12-23" }),
+  ] })]);
+  await act(() => rows()[0].click());
+  const item = (symbol: string) => [...container.querySelectorAll("li")].find((li) => li.textContent!.includes(symbol))!.textContent;
+  expect(item("OPEN")).toContain("+1.00% today");
+  expect(item("SHUT")).toContain("+1.00% Thu");
+  expect(item("COIN")).toContain("+1.00% Wed");
 });

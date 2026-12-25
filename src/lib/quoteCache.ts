@@ -6,7 +6,10 @@
  */
 type Entry = { at: number; revision: number; value: unknown };
 
-const cacheGlobal = globalThis as typeof globalThis & { quoteCaches?: Map<string, Entry> };
+const cacheGlobal = globalThis as typeof globalThis & {
+  quoteCaches?: Map<string, Entry>;
+  quoteFlights?: Map<string, Promise<unknown>>;
+};
 
 function store(): Map<string, Entry> {
   return cacheGlobal.quoteCaches ??= new Map();
@@ -26,4 +29,24 @@ export function writeQuoteCache<T>(key: string, revision: number, value: T): num
 
 export function clearQuoteCaches(): void {
   store().clear();
+}
+
+function flights(): Map<string, Promise<unknown>> {
+  return cacheGlobal.quoteFlights ??= new Map();
+}
+
+/**
+ * Runs `work` once per key at a time; callers that arrive meanwhile share its result.
+ * An action can commit while they wait, so callers compare the result's revision with the book's.
+ */
+export function shareFlight<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const running = flights().get(key);
+  if (running) return running as Promise<T>;
+  const flight = work().finally(() => flights().delete(key));
+  flights().set(key, flight);
+  return flight;
+}
+
+export function flightFor(key: string): Promise<unknown> | undefined {
+  return flights().get(key);
 }

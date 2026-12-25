@@ -9,18 +9,25 @@ import ProfilePanel from "@/components/ProfilePanel";
 import SecretsReveal from "@/components/SecretsReveal";
 import SeasonView, { type Standings } from "@/components/SeasonView";
 import { formatEuropeanDate, formatEuropeanDateTime } from "@/lib/dateFormat";
+import { pollEvery, retryUntilDone } from "@/lib/polling";
+import { endToday, sessionDay } from "@/lib/todayChange";
 
 async function getJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { cache: "no-store" });
+  // A request that never answers counts as failed, so the next try can start.
+  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json() as Promise<T>;
 }
 
+/** A minute poll that runs just past midnight is not a tab left open overnight. */
+const HELD_MS = 60 * 60_000;
+const localDay = (time: number) => sessionDay(time / 1000, -new Date(time).getTimezoneOffset() * 60);
+
 export default function Home() {
   const { draft, poll, pickError, beginPick } = useDraftFeed();
   const [standings, setStandings] = useState<Standings | null>(null);
-  const appliedStandings = useRef(0);
-  const [error, setError] = useState<string | null>(null);
+  const standingsFeed = useRef({ issued: 0, applied: 0, receivedAt: 0, loading: null as Promise<void> | null });
+  const [loadFailed, setLoadFailed] = useState(false);
   const [mvpError, setMvpError] = useState("");
   const [refreshingPrices, setRefreshingPrices] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -28,9 +35,46 @@ export default function Home() {
   const [revealPick, setRevealPick] = useState<DraftState["picks"][number] | null>(null);
   const dismissReveal = useCallback(() => setRevealPick(null), []);
 
+  /** Shows the answer unless a later request was already shown. */
+  const getStandings = useCallback(async (query = "") => {
+    const feed = standingsFeed.current;
+    const request = ++feed.issued;
+    const next = await getJson<Standings>(`/api/standings${query}`);
+    if (request > feed.applied) {
+      feed.applied = request;
+      feed.receivedAt = Date.now();
+      setStandings(next);
+    }
+    return next;
+  }, []);
+
+  // The server answers with its saved quotes at once. When it is fetching newer ones behind
+  // them, a second request waits for those, so they appear the moment they are in.
+  const loadStandings = useCallback(() => {
+    const feed = standingsFeed.current;
+    // A tab left open overnight must not call yesterday's change "today" while it waits.
+    const heldFrom = localDay(feed.receivedAt);
+    if (feed.receivedAt > 0 && Date.now() - feed.receivedAt > HELD_MS && heldFrom < localDay(Date.now())) {
+      setStandings((held) => held && { ...held, players: endToday(held.players, heldFrom) });
+    }
+    feed.loading ??= (async () => {
+      const { race } = await getStandings();
+      if (!race.pricesRefreshing) return;
+      setRefreshingPrices(true);
+      try {
+        await getStandings("?wait=1");
+      } catch {
+        // The saved quotes stay on screen; the minute poll tries again.
+      } finally {
+        setRefreshingPrices(false);
+      }
+    })().finally(() => { feed.loading = null; });
+    return feed.loading;
+  }, [getStandings]);
+
   // The draft payload is committed immediately so the page shell paints fast;
   // the season area shows skeletons until the slower standings fetch lands.
-  const loadDraft = useCallback(async (refreshPrices = false) => {
+  const loadDraft = useCallback(async () => {
     const accepted = await poll(() => getJson<DraftState>("/api/draft"));
     if (!accepted) return;
     const { next, previous } = accepted;
@@ -39,26 +83,13 @@ export default function Home() {
     else if (previous && next.picks.length > previous.picks.length && next.status === "drafting") {
       setRevealPick(next.picks.at(-1) ?? null);
     }
-    if (next.status === "running" || next.status === "finished") {
-      const result = await getJson<Standings>(refreshPrices ? "/api/standings?refresh=1" : "/api/standings");
-      if (accepted.revision > appliedStandings.current) {
-        appliedStandings.current = accepted.revision;
-        setStandings(result);
-      }
-    }
-  }, [poll]);
+    if (next.status === "running" || next.status === "finished") await loadStandings();
+    else setStandings(null); // A reset race must not start again with the old standings on screen.
+  }, [loadStandings, poll]);
 
   const loadOnMount = useCallback((node: HTMLDivElement | null) => {
     if (!node) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        await loadDraft(true);
-      } catch (cause) {
-        if (!cancelled) setError(String(cause));
-      }
-    })();
-    return () => { cancelled = true; };
+    return retryUntilDone(loadDraft, () => setLoadFailed(true));
   }, [loadDraft]);
 
   const watchRulesHash = useCallback((node: HTMLElement | null) => {
@@ -83,33 +114,31 @@ export default function Home() {
       draft?.status === "drafted" ||
       ((draft?.status === "running" || draft?.status === "finished") && !hasStandings);
     if (!needsPoll) return;
-    const timer = window.setInterval(() => { loadDraft().catch(() => {}); }, draft?.status === "registration" ? 3000 : 2000);
-    return () => window.clearInterval(timer);
+    // Until the race runs, a hidden tab must keep polling: the draft can start, or an undone pick
+    // can reopen it, and it may be this player's turn.
+    return pollEvery(() => loadDraft().catch(() => {}), draft?.status === "registration" ? 3000 : 2000,
+      { whileHidden: draft?.status !== "running" && draft?.status !== "finished" });
   }, [draft?.status, hasStandings, loadDraft]);
 
   // The quote endpoint caches prices for five minutes, but a lightweight
   // minute poll keeps snapshots, countdowns, and a newly finished season from
   // requiring a manual reload.
+  const standingsStatus = standings?.race.status;
   const watchSeason = useCallback((node: HTMLElement | null) => {
     if (!node || draft?.status !== "running") return;
-    const timer = window.setInterval(() => {
-      void (async () => {
-        try {
-          const next = await getJson<Standings>("/api/standings");
-          setStandings(next);
-          if (next.race.status === "finished") await loadDraft();
-        } catch {
-          // Keep the last good standings visible through transient quote/API errors.
-        }
-      })();
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [draft?.status, loadDraft]);
+    // Transient errors keep the last good standings visible. Standings that are no longer
+    // running are ahead of the draft state, so that is what needs loading then.
+    return standingsStatus === "running"
+      ? pollEvery(() => loadStandings().catch(() => {}), 60_000)
+      : pollEvery(() => loadDraft().catch(() => {}), 3000);
+  }, [draft?.status, standingsStatus, loadDraft, loadStandings]);
 
   async function refreshPrices() {
     setRefreshingPrices(true);
     try {
-      setStandings(await getJson<Standings>("/api/standings?refresh=1"));
+      await getStandings("?refresh=1");
+    } catch {
+      // The quotes on screen keep their own time, which shows they are not new.
     } finally {
       setRefreshingPrices(false);
     }
@@ -161,8 +190,18 @@ export default function Home() {
     await loadDraft();
   }
 
-  if (error) return <main className="p-8">Failed to load: {error}</main>;
-  if (!draft) return <div className="contents" ref={loadOnMount}><PageSkeleton /></div>;
+  if (!draft) {
+    return (
+      <div className="contents" ref={loadOnMount}>
+        {loadFailed ? (
+          <main role="alert" className="mx-auto flex w-full max-w-md flex-col items-center gap-2 p-8 pt-24 text-center">
+            <h1 className="text-2xl font-bold">Can’t reach the league</h1>
+            <p className="text-sm text-gray-500">Still trying. This page will open by itself as soon as it answers.</p>
+          </main>
+        ) : <PageSkeleton />}
+      </div>
+    );
+  }
 
   const loggedIn = draft.yourPlayerId !== null;
   const me = loggedIn ? draft.roster.find((player) => player.id === draft.yourPlayerId) : undefined;

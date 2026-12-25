@@ -1,8 +1,8 @@
 import { getPlayersWithPositions, getSnapshotsWithPlayers } from "@/lib/data";
 import { readActionLogOrReport } from "@/lib/applyCorporateActions";
 import { historicalAssetIds, lastKnownPriceFor, type SnapshotHistory } from "@/lib/corporateActions";
-import { readQuoteCache, writeQuoteCache } from "@/lib/quoteCache";
-import { fetchOptions, sourceKey, type PriceAsset } from "@/lib/prices";
+import { readQuoteCache, shareFlight, writeQuoteCache } from "@/lib/quoteCache";
+import { eachInParallel, fetchOptions, sourceKey, type PriceAsset } from "@/lib/prices";
 import { getRace } from "@/lib/race";
 import { positionValue } from "@/lib/valuation";
 
@@ -124,7 +124,16 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
   const cacheKey = `intraday:${race.startedAt?.getTime()}:${range}`;
   const hit = readQuoteCache<IntradayResult>(cacheKey, revision, CACHE_TTL_MS);
   if (hit) return hit.value;
+  // Keyed by revision too, so nobody joins a chart that was started before a split.
+  return shareFlight(`${cacheKey}:${revision}`, () => buildIntraday(race, range, log, cacheKey));
+}
 
+async function buildIntraday(
+  race: Awaited<ReturnType<typeof getRace>>,
+  range: IntradayRange,
+  log: Awaited<ReturnType<typeof readActionLogOrReport>>,
+  cacheKey: string,
+): Promise<IntradayResult> {
   const playerRows = await getPlayersWithPositions();
   const snapshotRows = await getSnapshotsWithPlayers().catch(() => []);
   const history: SnapshotHistory[] = snapshotRows.map((row) => ({
@@ -153,7 +162,7 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
 
   let degraded = false;
   const fxOnGrid = new Map<string, number[]>();
-  await Promise.all(fxCurrencies.map(async (currency) => {
+  await eachInParallel(fxCurrencies, async (currency) => {
     try {
       // "EURUSD=X" quotes USD per EUR, so dividing converts USD prices into EUR.
       const series = await yahooIntradaySeries(`${race.currency}${currency}=X`, range);
@@ -161,10 +170,10 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
     } catch {
       degraded = true;
     }
-  }));
+  });
 
   const pricesByAsset = new Map<string, number[]>();
-  await Promise.all([...assetByKey].map(async ([key, asset]) => {
+  await eachInParallel(assetByKey, async ([key, asset]) => {
     try {
       if (asset.priceSource === "none") {
         pricesByAsset.set(key, grid.map(() => 1));
@@ -188,7 +197,7 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
       // rather than dropping out. `degraded` tells the chart this is not a live print.
       degraded = true;
     }
-  }));
+  });
 
   const hasShorts = playerRows.some(player => player.positions.some(position => position.side === "short"));
   const players: IntradayPlayer[] = playerRows.map((player) => ({
@@ -227,6 +236,6 @@ export async function getIntradayHistory(range: IntradayRange): Promise<Intraday
     degraded,
     history: buildIntradayHistory(players, pricesByAsset, grid),
   };
-  writeQuoteCache(cacheKey, revision, result);
+  writeQuoteCache(cacheKey, log?.revision ?? -1, result);
   return result;
 }

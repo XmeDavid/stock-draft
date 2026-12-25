@@ -47,6 +47,16 @@ it("keeps the range tapped last when an earlier one answers or fails later", asy
       expect(shown).toMatchObject({ history: week, timeRange: "1w" });
       expect(container.textContent).not.toContain("unavailable");
     }
+    // The same range again: its first request fails after the second one has answered.
+    const first = Promise.withResolvers<Response>();
+    const answers = [first.promise, Response.json({ history: week, degraded: false }), Response.json({ history: [{ time: 1 }], degraded: false })];
+    vi.stubGlobal("fetch", async () => answers.shift());
+    await act(async () => root.render(createElement(StandingsSection,
+      { key: "again", history: [], players: [], startingCapital: 1000, currency: "USD", raceStatus: "running" })));
+    for (const label of ["1D", "1W", "1D"]) await tap(label);
+    await act(async () => first.resolve(new Response(null, { status: 502 })));
+    expect(shown).toMatchObject({ history: [{ time: 1 }], timeRange: "1d" });
+    expect(container.textContent).not.toContain("unavailable");
   } finally {
     await act(async () => root.unmount());
   }

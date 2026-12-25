@@ -98,7 +98,7 @@ it("names the day of a held answer when a tab is shown again the next morning, u
   expect(season()).toBe("9:00");
 });
 
-it("asks who is logged in when a tab is shown again during the season, and forgets what the last account typed", async () => {
+it.each(["at once", "within a minute when that failed"])("asks who is logged in when a tab is shown again during the season, and forgets what the last account typed: %s", async (when) => {
   const roster = [1, 2].map((id) => ({ id, name: `Seat ${id}`, username: `seat${id}`, strategy: "", color: "#123456" }));
   answers["/api/draft"] = () => ({ ...draft("running"), roster, yourPlayerId: 1 });
   await act(async () => root.render(createElement(Home)));
@@ -109,9 +109,14 @@ it("asks who is logged in when a tab is shown again during the season, and forge
     password().dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect(password().value).toBe("secret of seat 1");
-  answers["/api/draft"] = () => ({ ...draft("running"), roster, yourPlayerId: 2 });
+  const next = () => ({ ...draft("running"), roster, yourPlayerId: 2 });
+  answers["/api/draft"] = when === "at once" ? next : () => { throw new Error("502"); };
   await advance(5_000);
   await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  if (when !== "at once") {
+    answers["/api/draft"] = next;
+    await advance(55_000);
+  }
   expect(container.textContent).toContain("logged in as Seat 2");
   expect(password().value).toBe("");
 });

@@ -64,7 +64,11 @@ it("uses only the player cookie for self-service and allows the admin to select 
     method: "POST", headers: { cookie }, body: JSON.stringify({ playerId, symbol: "RIVAL" }),
   });
   expect((await playerPost(request(3))).status).toBe(401);
-  expect((await playerPost(request(3, `${PLAYER_COOKIE}=${signToken({ playerId: 1 }, "test-short-cookie")}`))).status).toBe(200);
+  const cookie = `${PLAYER_COOKIE}=${signToken({ playerId: 1 }, "test-short-cookie")}`;
+  // Chosen by player 3 in a tab where player 1 has logged in since: it is neither's short.
+  expect((await playerPost(request(3, cookie))).status).toBe(409);
+  expect(book).toHaveLength(4);
+  expect((await playerPost(request(1, cookie))).status).toBe(200);
   expect((await adminPost(request(3))).status).toBe(200);
   expect(book.slice(4).map((row) => row.playerId)).toEqual([1, 3]);
 });

@@ -114,7 +114,7 @@ export default function Home() {
       draft?.status === "drafted" ||
       ((draft?.status === "running" || draft?.status === "finished") && !hasStandings);
     if (!needsPoll) {
-      // The season's minute poll does not ask who is logged in, and another tab may have changed that.
+      // Who is logged in may have changed in another tab. Do not leave that to the season's minute poll.
       const onReturn = () => { if (!document.hidden) void loadDraft().catch(() => {}); };
       document.addEventListener("visibilitychange", onReturn);
       return () => document.removeEventListener("visibilitychange", onReturn);
@@ -132,11 +132,10 @@ export default function Home() {
   const watchSeason = useCallback((node: HTMLElement | null) => {
     if (!node || draft?.status !== "running") return;
     // Transient errors keep the last good standings visible. Standings that are no longer
-    // running are ahead of the draft state, so that is what needs loading then.
-    return standingsStatus === "running"
-      ? pollEvery(() => loadStandings().catch(() => {}), 60_000)
-      : pollEvery(() => loadDraft().catch(() => {}), 3000);
-  }, [draft?.status, standingsStatus, loadDraft, loadStandings]);
+    // running are ahead of the draft state, so that is what needs loading soon. The draft state
+    // also says who is logged in, which another tab may have changed.
+    return pollEvery(() => loadDraft().catch(() => {}), standingsStatus === "running" ? 60_000 : 3000);
+  }, [draft?.status, standingsStatus, loadDraft]);
 
   async function refreshPrices() {
     setRefreshingPrices(true);
@@ -191,9 +190,9 @@ export default function Home() {
     await loadDraft().catch(() => {});
   }
 
-  async function onChooseShort(_playerId: number, symbol: string) {
+  async function onChooseShort(playerId: number, symbol: string) {
     const response = await fetch("/api/draft/short", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ symbol }) });
+      body: JSON.stringify({ symbol, playerId }) });
     if (!response.ok) throw new Error((await response.json()).error ?? "Could not lock your short");
     await loadDraft();
   }

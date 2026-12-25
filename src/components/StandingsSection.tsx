@@ -41,11 +41,11 @@ export default function StandingsSection({ history, players, startingCapital, cu
   const [intraday, setIntraday] = useState<IntradayData | null>(null);
   const [rangeError, setRangeError] = useState(false);
   const cacheRef = useRef<RangeCache>(new Map());
-  // The last range tapped. An answer for an earlier one must not take its place.
-  const wanted = useRef<Range>("all");
+  // Counts the taps. An answer to an earlier one must not take the place of the last.
+  const taps = useRef(0);
 
   async function selectRange(next: Range) {
-    wanted.current = next;
+    const tap = ++taps.current;
     setRange(next);
     setRangeError(false);
     if (next === "all") return;
@@ -59,9 +59,9 @@ export default function StandingsSection({ history, players, startingCapital, cu
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = { ...(await response.json()), range: next } as IntradayData;
       writeRangeCache(cacheRef.current, next, data);
-      if (wanted.current === next) setIntraday(data);
+      if (taps.current === tap) setIntraday(data);
     } catch {
-      if (wanted.current !== next) return;
+      if (taps.current !== tap) return;
       setRange("all");
       setRangeError(true);
     }

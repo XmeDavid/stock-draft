@@ -7,7 +7,7 @@ import { signToken } from "@/lib/session";
 import { chooseMvp } from "@/lib/mvp";
 
 vi.mock("@/lib/mvp", () => ({ chooseMvp: vi.fn() }));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.mocked(chooseMvp).mockReset(); });
 
 it.each(["null", "{", ""])('rejects invalid player and admin MVP request body %j with 400', async (body) => {
   vi.stubEnv("SESSION_SECRET", "test-key");
@@ -17,4 +17,17 @@ it.each(["null", "{", ""])('rejects invalid player and admin MVP request body %j
     expect(result.status).toBe(400);
   }
   expect(chooseMvp).not.toHaveBeenCalled();
+});
+
+it("locks an MVP only for the player who chose it, also after another login in the same browser", async () => {
+  vi.stubEnv("SESSION_SECRET", "test-key");
+  vi.mocked(chooseMvp).mockResolvedValue({ symbol: "AAA" });
+  const choose = (body: object) => playerPost(new NextRequest("http://localhost/api/draft/mvp", {
+    method: "POST", headers: { cookie: `${PLAYER_COOKIE}=${signToken({ playerId: 7 }, "test-key")}` }, body: JSON.stringify(body),
+  }));
+  expect((await choose({ symbol: "AAA", playerId: 3 })).status).toBe(409);
+  expect(chooseMvp).not.toHaveBeenCalled();
+  // A page opened before this check says nothing about who chose.
+  for (const body of [{ symbol: "AAA", playerId: 7 }, { symbol: "AAA" }]) expect((await choose(body)).status).toBe(200);
+  expect(chooseMvp).toHaveBeenCalledWith({ playerId: 7, symbol: "AAA" });
 });

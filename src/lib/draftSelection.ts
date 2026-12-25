@@ -21,7 +21,8 @@ export async function lockSelection(kind: "MVP" | "short", input: DraftSelection
       .innerJoin(assets, eq(positions.assetId, assets.id));
     const existing = book.find(({ position }) => position.playerId === input.playerId &&
       (kind === "short" ? position.side === "short" : position.isMvp));
-    if (existing) reject(`Your ${kind} is already locked: ${existing.symbol}`, 409);
+    // Without naming it: the choice is secret, and it need not be its owner who asks.
+    if (existing) reject(`Your ${kind} is already locked`, 409);
 
     const target = book.find((row) => row.symbol === symbol && row.position.side === "long" &&
       row.position.pickIndex !== null && (kind === "short"

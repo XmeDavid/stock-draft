@@ -57,6 +57,15 @@ it("keeps the range tapped last when an earlier one answers or fails later", asy
     await act(async () => first.resolve(new Response(null, { status: 502 })));
     expect(shown).toMatchObject({ history: [{ time: 1 }], timeRange: "1d" });
     expect(container.textContent).not.toContain("unavailable");
+    // An older answer is not kept for the next visit either.
+    const older = Promise.withResolvers<Response>();
+    answers.push(older.promise, Response.json({ history: week, degraded: false }), Response.json({ history: [{ time: 2 }], degraded: false }));
+    await act(async () => root.render(createElement(StandingsSection,
+      { key: "older", history: [], players: [], startingCapital: 1000, currency: "USD", raceStatus: "running" })));
+    for (const label of ["1D", "1W", "1D"]) await tap(label);
+    await act(async () => older.resolve(Response.json({ history: [{ time: 1 }], degraded: false })));
+    for (const label of ["All", "1D"]) await tap(label);
+    expect(shown).toMatchObject({ history: [{ time: 2 }], timeRange: "1d" });
   } finally {
     await act(async () => root.unmount());
   }

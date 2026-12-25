@@ -168,13 +168,14 @@ export default function Home() {
     void reload();
   }, [beginPick, loadDraft]);
 
+  const viewer = draft?.yourPlayerId;
   const onChooseMvp = useCallback(async (symbol: string) => {
     setMvpError("");
     try {
       const response = await fetch("/api/draft/mvp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbol }),
+        body: JSON.stringify({ symbol, playerId: viewer }),
       });
       if (!response.ok) {
         setMvpError(((await response.json().catch(() => ({}))) as { error?: string }).error ?? `MVP selection failed (HTTP ${response.status})`);
@@ -183,7 +184,7 @@ export default function Home() {
       setMvpError(String(cause));
     }
     await loadDraft().catch(() => {});
-  }, [loadDraft]);
+  }, [loadDraft, viewer]);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });

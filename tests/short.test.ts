@@ -55,7 +55,7 @@ it("allows multiple opponents to short one asset, with no other changes to their
 it("commits exactly one of two concurrent choices on different assets", async () => {
   const results = await Promise.allSettled(["RIVAL", "THIRD"].map((symbol) => chooseShort({ playerId: 1, symbol })));
   expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-  expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+  expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { status: 409, message: "Your short is already locked" } });
   expect(book.filter((row) => row.side === "short")).toHaveLength(1);
 });
 

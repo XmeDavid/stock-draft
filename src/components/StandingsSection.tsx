@@ -58,8 +58,9 @@ export default function StandingsSection({ history, players, startingCapital, cu
       const response = await fetch(`/api/standings/intraday?range=${next}`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = { ...(await response.json()), range: next } as IntradayData;
+      if (taps.current !== tap) return;
       writeRangeCache(cacheRef.current, next, data);
-      if (taps.current === tap) setIntraday(data);
+      setIntraday(data);
     } catch {
       if (taps.current !== tap) return;
       setRange("all");

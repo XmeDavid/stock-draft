@@ -120,3 +120,22 @@ it.each(["at once", "within a minute when that failed"])("asks who is logged in 
   expect(container.textContent).toContain("logged in as Seat 2");
   expect(password().value).toBe("");
 });
+
+it("says who chose a secret MVP or short, so it cannot be locked for the next account in this browser", async () => {
+  const roster = [1, 2].map((id) => ({ id, name: `Seat ${id}`, username: `seat${id}`, strategy: "", color: "#123456" }));
+  const picks = [1, 2].map((id) => ({ id, pickIndex: id - 1, playerId: id, symbol: `PICK${id}`, name: `Company ${id}`, type: "equity", logoUrl: "/logo.png", isMvp: false }));
+  answers["/api/draft"] = () => ({ ...draft("drafted"), roster, picks, order: [1, 2], yourPlayerId: 1, yourMvpSymbol: null, yourShortSymbol: null,
+    mvpPlayerIds: [], shortPlayerIds: [], mvpLockedCount: 0, shortLockedCount: 0, mvpRevealed: false });
+  const sent: [string, unknown][] = [];
+  const read = fetch;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method !== "POST") return read(url, init);
+    sent.push([url, JSON.parse(init.body as string)]);
+    return Response.json({ error: "Someone else is logged in here now. Nothing was locked." }, { status: 409 });
+  });
+  await act(async () => root.render(createElement(Home)));
+  const press = (text: string) => act(async () => Array.from(container.querySelectorAll("button")).find((item) => item.textContent!.startsWith(text))!.click());
+  for (const symbol of ["PICK1", "PICK2"]) { await press(symbol); await press(`Lock ${symbol}`); }
+  expect(sent).toEqual([["/api/draft/mvp", { symbol: "PICK1", playerId: 1 }], ["/api/draft/short", { symbol: "PICK2", playerId: 1 }]]);
+  expect(container.textContent!.match(/Nothing was locked/g)).toHaveLength(2);
+});
